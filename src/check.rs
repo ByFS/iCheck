@@ -12,9 +12,6 @@ use crate::official::{self, CheckState, FileEntry, OfficialHash};
 use crate::report::{self, Row};
 use crate::upstream::{self, Manifest, Platform};
 
-/// 最多丢一个窗口的进度
-const FLUSH_EVERY: usize = 32;
-const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(200);
 
 pub struct Outcome {
@@ -315,8 +312,6 @@ fn run_tasks(
 
         // 主线程既是唯一写者, 也是并发控制器
         let mut received = 0usize;
-        let mut since_flush = 0usize;
-        let mut last_flush = Instant::now();
         let mut hash_mismatch = 0usize;
 
         while received < tasks.len() {
@@ -340,7 +335,8 @@ fn run_tasks(
                         details.insert(idx, v.detail);
                     }
                     received += 1;
-                    since_flush += 1;
+                    // 每条判定结果立即原子落盘, 中断最多重算在途的文件
+                    jsonio::save(state_path, state)?;
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -358,15 +354,9 @@ fn run_tasks(
                 );
             }
 
-            if since_flush >= FLUSH_EVERY || last_flush.elapsed() >= FLUSH_INTERVAL {
-                jsonio::save(state_path, state)?;
-                since_flush = 0;
-                last_flush = Instant::now();
-            }
         }
 
         crate::log::set_progress(None);
-        jsonio::save(state_path, state)?;
         crate::debug!(
             "verify phase finished in {} ms",
             started.elapsed().as_millis()
