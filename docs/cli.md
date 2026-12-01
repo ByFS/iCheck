@@ -1,8 +1,3 @@
----
-created: 2026-09-24T23:58:00+08:00
-updated: 2026-09-28T17:50:00+08:00
----
-
 ## 基本用法
 
 ```bash
@@ -11,26 +6,95 @@ updated: 2026-09-28T17:50:00+08:00
 
 command
 
-| 参数      | 介绍                         |
+| 参数       | 介绍                         |
 | ---------- | ---------------------------- |
 | `check`    | 获取官方 Hash 并校验本地模型 |
 | `generate` | 根据本地模型生成锚点 Hash    |
 | `verify`   | 根据锚点 Hash 校验本地模型   |
 
-### check
+命令名有首字母别名: `c` = check, `g` = generate, `v` = verify
 
-`check` 命令在模型目录中生成官方 Hash 并校验模型
+省略 `<path>` 时用当前目录, 并向上找最近的含 `.iCheck` 的目录; `check` 的模型 ID 与平台默认读 `.iCheck/official/official_hash.json` 里的记录, 首次运行时模型 ID 必须显式给出
+
+### 输出约定
+
+**报告走 stdout, 日志走 stderr**
+
+结果块与摘要是报告, `INFO` / `WARN` / `ERROR` / `DEBUG` 与进度行是日志
 
 ```bash
-./icheck check <path> <source> <author>/<model>
+./icheck check <path> <author>/<model> --source ms > report.txt 2> run.log
+```
+
+- `report.txt` 只有报告, 可以直接贴工单, 两次运行的输出也能直接 diff
+- `run.log` 只有日志, 进度行在非终端下自动消失
+
+**级别与时间戳**
+
+| 级别    | 用途                          | 时间戳 |
+| ------- | ----------------------------- | ------ |
+| `DEBUG` | 排查用, 只在 `--debug` 时出现 | 有     |
+| `INFO`  | 正常流程                      | 无     |
+| `WARN`  | 需要你知道但没有挡住流程      | 无     |
+| `ERROR` | 失败退出, 对应退出码 3        | 无     |
+
+`ERROR` 只留给退出码 3 的故障, 校验不通过(退出码 1 与 2)是"活干完了", 不算工具出错
+
+**结果标签**
+
+标签定宽 15 字符左对齐, 明细行缩进在其下
+
+| 标签           | 含义                              |
+| -------------- | --------------------------------- |
+| `[PASS]`       | 内容与基准一致                    |
+| `[FAIL]`       | 大小或内容与基准不符              |
+| `[MISSING]`    | 基准里有, 磁盘上没有              |
+| `[UNREADABLE]` | 存在但读不了(权限 / 不是普通文件) |
+| `[ADDED]`      | 磁盘上有, 基准里没有              |
+
+**退出码**
+
+| 码  | 含义                                            |
+| --- | ----------------------------------------------- |
+| 0   | 全部通过                                        |
+| 1   | 只有集合级差异(缺失 / 大小不符 / 多余 / 读不了) |
+| 2   | 至少一处内容哈希不符                            |
+| 3   | 工具 / 上游 / 数据 / 用法故障                   |
+
+**摘要块 Result 判定**
+
+| Result    | 条件                                                              |
+| --------- | ----------------------------------------------------------------- |
+| `PASS`    | 无失败, 无缺失                                                    |
+| `WARNING` | 无失败但有缺失: 集合不完整, 没有任何内容被证明损坏, 退出码仍为 1 |
+| `FAIL`    | 至少一条失败(大小或内容不符, 或读不了)                           |
+
+缺失单独计 `Missing`, 不计入 `Failed`
+
+**进度行**
+
+只在 stderr 是终端时绘制, 用 `\r` 覆盖同一行, 不会写进重定向的文件
+
+```txt
+  [12/90] 68.42/510.31 GB (13.4%)  3.53 GB/s  workers: 8
+```
+
+速率是最近一个窗口的实测值, 判断瓶颈在存储还是 CPU 就看它; `workers` 是当前实际在并发读取的线程数
+
+### check
+
+`check` 命令请求上游清单并在模型目录中生成官方 Hash, 然后逐个校验本地文件
+
+```bash
+./icheck check [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f | --force]
 ```
 
 source
 
-| 参数 | 来源        | 介绍                                            |
-| ---- | ----------- | ----------------------------------------------- |
-| ms   | ModelScope  | [ModelScope 设计文档](providers/modelscope.md)  |
-| hf   | HuggingFace | [HuggingFace 设计文档](providers/huggingface.md) |
+| 参数 | 来源        | 介绍                                             |
+| ---- | ----------- | ------------------------------------------------ |
+| `ms` | ModelScope  | [ModelScope 设计文档](providers/modelscope.md)   |
+| `hf` | HuggingFace | [HuggingFace 设计文档](providers/huggingface.md) |
 
 例如当前目录结构
 
@@ -45,77 +109,32 @@ deepseek-ai/
 
 执行
 
-```bash    
+```bash
 # 检查模型的 ModelScope 官方 Hash
-./icheck check /data/models/deepseek-ai/DeepSeek-V4.1-Flash ms deepseek-ai/DeepSeek-V4.1-Flash
+./icheck check /data/models/deepseek-ai/DeepSeek-V4.1-Flash deepseek-ai/DeepSeek-V4.1-Flash --source ms
 INFO: Source: ModelScope
-INFO: Model_id: deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Obtain model information
-INFO: Files: 79
-INFO: Start obtaining information
-
-INFO: name: model.safetensors.index.json
-INFO: sha256: 74b0686a3d2891980d5e303251b075a3bccae2c2ff650747db2620a649b98fa8
-INFO: size: 7470294
-INFO: name: model-00001-of-00048.safetensors
-INFO: size: 970533624
-INFO: sha256: 886aebdafa08cc27bbae2165ed35bdfe0de9370bf88c1411283c155c6ae4ff89
-INFO: name: model-00002-of-00048.safetensors
-INFO: size: 1323858272
-INFO: sha256: 4320066fc6958e5bc01d8c3feba79b7454b59f0f4b7299ab7145ed44bbf4ecec
-...
-INFO: name: model-00048-of-00048.safetensors
-INFO: size: 101537926640
-INFO: sha256: 976330f4954338e1ad8b508c32aa912032c7ad908959fd53c8307650fe4520ed
+INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
+INFO: Fetching upstream manifest
+INFO: Upstream manifest: 90 files
 
 INFO: Checking model
+INFO: Measured: sequential read 0.93 GB/s, SHA-256 0.58 GB/s per thread
+INFO: Workers: start at 1 of 240 cores, raised while throughput improves
 
-[OK] model.safetensors.index.json
-[OK] model-00001-of-00048.safetensors
-[OK] model-00002-of-00048.safetensors
+[PASS]          .gitattributes
+[PASS]          LICENSE
+[PASS]          README.md
+[PASS]          config.json
 ...
-[OK] model-00048-of-00048.safetensors
+[PASS]          model-00048-of-00048.safetensors
+[PASS]          tokenizer.json
 
-Files: 89
-Passed: 80
+Files:  90
+Passed: 90
 Failed: 0
+State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/official/official_hash.json
 
 Result: PASS
-```
-
-huggingface 的同理
-
-```bash
-# 检查模型的 HuggingFace 官方 Hash
-./icheck check /data/models/deepseek-ai/DeepSeek-V4.1-Flash hf deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Source: HuggingFace
-INFO: Model_id: deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Obtain model information
-INFO: Files: 89
-INFO: Start obtaining information
-
-INFO: name: model.safetensors.index.json
-INFO: sha256: 74b0686a3d2891980d5e303251b075a3bccae2c2ff650747db2620a649b98fa8
-INFO: size: 7470294
-INFO: name: model-00001-of-00048.safetensors
-INFO: size: 970533624
-INFO: sha256: 886aebdafa08cc27bbae2165ed35bdfe0de9370bf88c1411283c155c6ae4ff89
-INFO: name: model-00002-of-00048.safetensors
-INFO: size: 1323858272
-INFO: sha256: 4320066fc6958e5bc01d8c3feba79b7454b59f0f4b7299ab7145ed44bbf4ecec
-...
-INFO: name: model-00048-of-00048.safetensors
-INFO: size: 101537926640
-INFO: sha256: 976330f4954338e1ad8b508c32aa912032c7ad908959fd53c8307650fe4520ed
-
-INFO: Checking model
-
-[OK] model.safetensors.index.json
-[OK] model-00001-of-00048.safetensors
-[OK] model-00002-of-00048.safetensors
-...
-[OK] model-00048-of-00048.safetensors
-INFO: Result: PASS
 ```
 
 会生成 official_hash.json
@@ -133,6 +152,41 @@ deepseek-ai/
 
 设计细节见 [official_hash](specs/official_hash.md)
 
+上游清单里包含 `.gitattributes` 这类点文件, 从别处拷贝模型时容易漏掉隐藏文件, 漏了会被报成 `[MISSING]`; 缺失单独计 `Missing`, 不计入 `Failed`, 只有缺失时 `Result: WARNING`, 退出码仍为 1
+
+**两个来源的覆盖范围不一样**: ModelScope 对每个文件都给内容 SHA-256; HuggingFace 只给走 LFS 的文件(大权重)提供 `lfs.sha256`, 其余小文件只有 git blob SHA-1, 本工具只认内容 SHA-256, 所以这些文件不进基准, 也不会被校验
+
+```bash
+# ModelScope: 89 个文件全有哈希
+INFO: Upstream manifest: 89 files
+
+# HuggingFace: 同一个模型只有 52 个有
+INFO: Upstream manifest: 52 files
+WARN: 37 files have no content hash on the platform, they are not covered
+```
+
+未被覆盖的是 `config.json`, `tokenizer.json`, `model.safetensors.index.json` 这类文件, 看到那行 WARN 就知道这次校验的范围有多大, 不要只看 `Result: PASS` 就以为整个目录都过了
+
+#### 中断与续跑
+
+- 每条判定结果确定后立即写回 `official_hash.json` 的 `files[].check` 并把整个文件原子重写刷盘, 中断后重跑会跳过已经通过的
+- 只有"上次没跑完"(存在 `pending` 条目)才续跑; 上次已跑完则先提示退出, 加 `-f` / `--force` 才全量重验
+- 上游快照变了(条目数不同, 或某个文件的 sha256 变了)会拒绝续跑, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始
+
+```bash
+INFO: Checking model
+INFO: Resume: 86 already passed, 3 to verify
+```
+
+上次已跑完时直接提示退出, 不联网也不重算:
+
+```bash
+./icheck check /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+ERROR: the previous check completed; re-running would re-hash every file, pass -f/--force to force it (with --revision to pin an older snapshot), or delete official_hash.json and start over
+```
+
+`check` 的计算量集中在 SHA-256 上, 大型模型通常是最慢的一步; 它跑完之后 `verify` 只需要重算 BLAKE3
+
 ### generate
 
 假设当前目录结构
@@ -149,19 +203,20 @@ deepseek-ai/
 
 ```bash
 ./icheck generate /data/models/deepseek-ai/DeepSeek-V4.1-Flash
-INFO: name: model.safetensors.index.json
-INFO: BLAKE3: xxx
-INFO: size: 7470294
-INFO: name: model-00001-of-00048.safetensors
-INFO: size: 970533624
-INFO: BLAKE3: xxx
-INFO: name: model-00002-of-00048.safetensors
-INFO: size: 1323858272
-INFO: BLAKE3: xxx
-...
-INFO: name: model-00048-of-00048.safetensors
-INFO: size: 101537926640
-INFO: BLAKE3: xxx
+INFO: Source: ModelScope
+INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
+
+INFO: Local files: 90
+INFO: Computing BLAKE3: 90 files, 510.31 GB
+INFO: Measured: sequential read 0.95 GB/s, BLAKE3 1.95 GB/s per thread
+INFO: Workers: start at 1 of 240 cores, raised while throughput improves
+
+Files:  90
+Passed: 90
+Failed: 0
+State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/anchor/anchor_index.json
+
+Result: PASS
 ```
 
 生成
@@ -181,58 +236,151 @@ deepseek-ai/
 [锚点索引](specs/anchor_index.md) 设计细节
 [锚点哈希](specs/anchor_hash.md) 设计细节
 
+前置: `official_hash.json` 里所有条目都必须是 `pass`, 否则拒绝建立锚点
+
+```bash
+./icheck generate /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+INFO: Source: ModelScope
+INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
+
+INFO: Checking model
+
+[FAIL]          README.md
+
+Files:  90
+Passed: 89
+Failed: 1
+
+Result: FAIL
+
+WARN: Refusing to anchor: the official check has not fully passed
+WARN: Re-run with -f to anchor anyway
+```
+
+`-f` / `--force` 放开这道前置, 用于"确实有无关紧要的文件(如 README)缺失或被改过, 但模型本体没问题"的场景
+
+```bash
+./icheck generate /data/models/deepseek-ai/DeepSeek-V4.1-Flash -f
+INFO: Source: ModelScope
+INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
+
+WARN: -f, skipping the official check (1 of 90 files not passed)
+INFO: Local files: 90
+INFO: Computing BLAKE3: 90 files, 510.31 GB
+...
+Files:  90
+Passed: 90
+Failed: 0
+State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/anchor/anchor_index.json
+
+Result: PASS
+```
+
+`-f` 只放开前置检查, **不改写 `official_hash.json` 里的状态**, 两条后果要清楚
+
+- `fail` / `unreadable` 的文件仍在本地, 会按当前字节照常锚定, 只是没有官方背书
+- `missing` 的文件不在本地, 因此不进 `anchor_hash`, `verify` 的期望集合里也就没有它们, 此后巡检不会报它们缺失
+
+本地比官方清单多出来的文件也会被锚定, 但 `generate` 目前不会把它们单独列出来
+
 ### verify
 
 使用已经生成的 [锚点索引](specs/anchor_index.md) 校验模型
 
+分两步: 先只做集合级比对(只 stat 不读字节), 再对大小一致的文件计算 BLAKE3
+
 ```bash
 ./icheck verify /data/models/deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Start quick check
-INFO: Model_id: deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Load anchor index
-INFO: Files: 89
-INFO: Quick check passed
-INFO: Start verification
-[OK] model.safetensors.index.json
-[OK] model-00001-of-00048.safetensors
-[OK] model-00002-of-00048.safetensors
-...
-[OK] model-00048-of-00048.safetensors
+INFO: Source: ModelScope
+INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
+INFO: Anchor: 90 files
 
-Files: 89
-Passed: 89
+INFO: Quick check passed, starting verification
+
+INFO: Measured: sequential read 1.52 GB/s, BLAKE3 5.19 GB/s per thread
+INFO: Workers: start at 1 of 240 cores, raised while throughput improves
+[PASS]          .gitattributes
+[PASS]          config.json
+[PASS]          model-00001-of-00048.safetensors
+...
+[PASS]          tokenizer.json
+
+Files:  90
+Passed: 90
 Failed: 0
+State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/anchor/anchor_index.json
 
 Result: PASS
 ```
+
+同一个模型在刚跑完 `check` 或 `generate` 之后立刻 `verify`, 数据还在页缓存里, 速率会显著高于第一次
+
+多出来的文件报 `[ADDED]`, 计入 `Added` 但不算失败
 
 ## 失败样例
 
 ```bash
 ./icheck verify /data/models/deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Start quick check
-INFO: Model_id: deepseek-ai/DeepSeek-V4.1-Flash
-INFO: Load anchor index
-INFO: Files: 89
+INFO: Source: ModelScope
+INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
+INFO: Anchor: 90 files
 
 [MISSING]       model-00042-of-00048.safetensors
-[SIZE-MISMATCH] model-00013-of-00048.safetensors
-                expected: 7389761368
-                actual:   4194304000
+[FAIL]          model-00013-of-00048.safetensors
+                  Expected: 7389761368
+                  Actual:   4194304000
+[ADDED]         notes.md
+                  Size: 120
 
-INFO: Quick check found 2 problem(s), start verification
+INFO: Quick check: 1 missing, 1 failed, 1 added, starting verification
 
-[OK]   config.json
-[OK]   model-00001-of-00048.safetensors
+[PASS]          config.json
+[PASS]          model-00001-of-00048.safetensors
 ...
-[FAIL] model-00007-of-00048.safetensors
-       size:     7389759032 (与锚点一致)
-       expected: f03ee0b7a016781235e0c135f16710f54d2492d3f2a1ea0a6f7bad857fc41c4f
-       actual:   6b1d9e4a72c0f38b5e8d1a4f7c2b9e6d3a8f5c1e4b7d0a3f6c9e2b5d8a1f4c7e
+[FAIL]          model-00007-of-00048.safetensors
+                  Expected: f03ee0b7a016781235e0c135f16710f54d2492d3f2a1ea0a6f7bad857fc41c4f
+                  Actual:   6b1d9e4a72c0f38b5e8d1a4f7c2b9e6d3a8f5c1e4b7d0a3f6c9e2b5d8a1f4c7e
 
-Files: 89
-Passed: 86
-Failed: 3
+Files:  90
+Passed: 87
+Missing: 1
+Failed: 2
+Added:  1
+State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/anchor/anchor_index.json
 
 Result: FAIL
+```
+
+`Passed` / `Missing` / `Failed` 只统计锚点里的文件, 多余的文件单独计 `Added`
+
+## 选项
+
+| 选项               | 适用       | 说明                                                          |
+| ------------------ | ---------- | ------------------------------------------------------------- |
+| `-h` / `--help`    | 全部       | 帮助, 写在命令后面也生效                                      |
+| `-v` / `--version` | 全部       | 版本                                                          |
+| `--debug`          | 全部       | 诊断信息: 请求耗时, 响应解析, 探测数字, 并发窗口决策, 逐文件判定 |
+| `--source <name>`  | `check`    | 上游平台: `ms` / `modelscope`, `hf` / `huggingface`, 默认读记录, 首次默认 `ms` |
+| `--revision <rev>` | `check`    | 钉住上游 revision, 默认平台默认分支                          |
+| `-f` / `--force`   | `check` / `generate` | check: 上次已跑完时强制全量重验; generate: 放开"官方校验必须全通过"这道前置 |
+
+环境变量
+
+| 变量             | 说明                                             |
+| ---------------- | ------------------------------------------------ |
+| `ICHECK_WORKERS` | 硬指定并发线程上限, 默认按实测吞吐在运行中自适应 |
+
+`--debug` 的每一行都带毫秒时间戳, 排查并发问题时能按时间把窗口决策与逐文件判定排起来
+
+命令或选项打错时会提示最接近的那个, 属于别的命令的选项会直接说明归属
+
+```bash
+./icheck veraty /data/models
+ERROR: unknown command: veraty, did you mean `verify`?
+
+./icheck verify /data/models -f
+ERROR: verify: unknown option -f, it only applies to check and generate
+
+./icheck check /data/models a/b --revesion master
+ERROR: check: unknown option --revesion, did you mean `--revision`?
 ```
