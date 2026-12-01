@@ -196,7 +196,7 @@ Verify Anchor Points   Verify Anchor Points
 
 产出 `.iCheck/anchor/anchor_hash.json` 和 `.iCheck/anchor/anchor_index.json`
 
-前提: `official_hash.json` 里所有条目都是 `pass`
+前提: `official_hash.json` 里所有条目都是 `pass`; 锚点已存在时先提示退出, 加 `-f` / `--force` 才重生成
 
 1. 读 `official_hash.json` 取模型身份信息, 并检查上面的前提
    - 存在非 `pass` 条目时拒绝建立锚点, 列出未通过项

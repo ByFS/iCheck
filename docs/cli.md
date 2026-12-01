@@ -236,6 +236,13 @@ deepseek-ai/
 [锚点索引](specs/anchor_index.md) 设计细节
 [锚点哈希](specs/anchor_hash.md) 设计细节
 
+锚点已存在时直接提示退出, 不重算:
+
+```bash
+./icheck generate /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+ERROR: an anchor already exists for this model; re-generating re-hashes every file, pass -f/--force to force it (or delete the anchor files first)
+```
+
 前置: `official_hash.json` 里所有条目都必须是 `pass`, 否则拒绝建立锚点
 
 ```bash

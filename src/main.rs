@@ -338,7 +338,7 @@ fn print_help() {
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
-    println!("                  generate: anchor even if the official check has not fully passed");
+    println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");
     println!();
     println!("Exit codes:");
     println!("  0  all good");

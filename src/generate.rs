@@ -27,6 +27,15 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
     crate::info!("Model ID: {}", official.source.model_id);
     crate::log::blank();
 
+    // 锚点已存在时不再静默重生成: 先提示退出, -f/--force 才真正重来,
+    // 否则一次误跑就是整个模型的重读重算, 旧锚点也会被覆盖
+    if anchor::index_path(root).exists() && !force {
+        return Err(Error::Usage(format!(
+            "an anchor already exists for this model; re-generating re-hashes every file, \
+             pass -f/--force to force it (or delete the anchor files first)"
+        )));
+    }
+
     // 前置: 官方校验必须全部通过, 否则拒绝建立锚点
     // 锚点的含义是"这个目录是经过官方校验的快照", 锚一个残缺集合会让它语义变浑
     // -f 只放开这道前置, 绝不改写 official_hash 里的状态
