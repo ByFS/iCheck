@@ -201,6 +201,7 @@ Verify Anchor Points   Verify Anchor Points
 1. 读 `official_hash.json` 取模型身份信息, 并检查上面的前提
    - 存在非 `pass` 条目时拒绝建立锚点, 列出未通过项
      - `-f` / `--force` 放开这道前置, 但**绝不改写 `official_hash.json` 的状态**
+   - `-f` 时仍列出无官方背书的文件, 并提示后果
 2. 遍历本地模型目录(按内置排除规则, 写进 `anchor_index.excluded`), 逐文件计算 BLAKE3
 3. 写 `anchor_hash.json`
 4. 汇总覆盖情况与逐文件大小, 最后写 `anchor_index.json`

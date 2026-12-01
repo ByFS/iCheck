@@ -66,11 +66,20 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
             return Ok(Outcome { non_pass: bad.len() });
         }
 
-        // -f 已经是在明确接受不完美的前提下强行建锚点, 不再展开统计与逐条清单
+        // -f 放开前置, 但要让人看清哪些文件没有官方背书、后果是什么
+        let rows: Vec<Row> = bad.iter().map(|f| Row::new(f.check.tag(), &f.name)).collect();
         crate::warn!(
             "-f, skipping the official check ({} not passed)",
             format!("{} of {}", bad.len(), crate::report::files(official.files.len()))
         );
+        crate::log::blank();
+        if crate::report::print_rows(&rows) > 0 {
+            println!();
+        }
+        crate::log::blank();
+        crate::warn!("fail/unreadable files are anchored as-is, without official backing");
+        crate::warn!("missing files are not anchored; verify will not expect them anymore");
+        crate::log::blank();
     }
 
     // 遍历本地目录

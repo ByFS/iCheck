@@ -272,6 +272,12 @@ INFO: Source: ModelScope
 INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
 
 WARN: -f, skipping the official check (1 of 90 files not passed)
+
+[FAIL]          README.md
+
+WARN: fail/unreadable files are anchored as-is, without official backing
+WARN: missing files are not anchored; verify will not expect them anymore
+
 INFO: Local files: 90
 INFO: Computing BLAKE3: 90 files, 510.31 GB
 ...
