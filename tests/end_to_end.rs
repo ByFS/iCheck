@@ -355,16 +355,13 @@ fn verify_without_an_anchor_is_a_data_failure() {
 #[test]
 fn an_option_from_another_command_says_which_one() {
     let root = model("hint", None);
-    for args in [vec!["verify", root_of(&root), "-f"], vec!["check", root_of(&root), "ms", "a/b", "-f"]] {
-        let o = run(&args);
-        assert_eq!(code(&o), 3, "{}", stdout(&o));
-        assert!(
-            stderr(&o).contains("it only applies to generate"),
-            "{:?} -> {}",
-            args,
-            stderr(&o)
-        );
-    }
+    let o = run(&["verify", root_of(&root), "-f"]);
+    assert_eq!(code(&o), 3, "{}", stdout(&o));
+    assert!(
+        stderr(&o).contains("it only applies to check and generate"),
+        "{}",
+        stderr(&o)
+    );
 }
 
 #[test]

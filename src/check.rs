@@ -66,25 +66,17 @@ impl Verdict {
     }
 }
 
-pub fn run(root: &Path, platform: Platform, model_id: &str, revision: Option<&str>) -> Result<Outcome> {
+pub fn run(
+    root: &Path,
+    platform: Platform,
+    model_id: &str,
+    revision: Option<&str>,
+    force: bool,
+) -> Result<Outcome> {
     let state_path = official::path_in(root);
 
     crate::info!("Source: {}", platform.display_name());
     crate::info!("Model ID: {model_id}");
-    crate::info!("Fetching upstream manifest");
-
-    let fetch_started = Instant::now();
-    let manifest = upstream::fetch(platform, model_id, revision)?;
-    crate::debug!("fetch finished in {} ms", fetch_started.elapsed().as_millis());
-
-    crate::info!("Upstream manifest: {}", report::files(manifest.entries.len()));
-    // 上游不给哈希的文件不在基准里, 这个数必须让人看见: 在 HuggingFace 上它可能接近一半
-    if manifest.uncovered > 0 {
-        crate::warn!(
-            "{} have no content hash on the platform, they are not covered",
-            report::files(manifest.uncovered)
-        );
-    }
 
     let prev: Option<OfficialHash> = jsonio::load(&state_path)?;
     crate::debug!(
@@ -100,10 +92,36 @@ pub fn run(root: &Path, platform: Platform, model_id: &str, revision: Option<&st
         }
     );
 
-    // 续跑只在上次中断时成立
-    // 上次跑完了再跑就是一次新的校验, 一律从新快照重来
-    // 否则会在文件被改过之后谎报 PASS
-    let resuming = prev.as_ref().is_some_and(|p| !p.is_complete());
+    // 上次已跑完时不再静默全量重验: 先提示退出, -f/--force 才真正重来,
+    // 否则一次误跑就是整个模型的重读重算
+    if let Some(p) = &prev {
+        if p.is_complete() && !force {
+            return Err(Error::Usage(format!(
+                "the previous check completed; re-running would re-hash every file, \
+                 pass -f/--force to force it (with --revision to pin an older snapshot), \
+                 or delete official_hash.json and start over"
+            )));
+        }
+    }
+
+    crate::info!("Fetching upstream manifest");
+
+    let fetch_started = Instant::now();
+    let manifest = upstream::fetch(platform, model_id, revision)?;
+    crate::debug!("fetch finished in {} ms", fetch_started.elapsed().as_millis());
+
+    crate::info!("Upstream manifest: {}", report::files(manifest.entries.len()));
+    // 上游不给哈希的文件不在基准里, 这个数必须让人看见: 在 HuggingFace 上它可能接近一半
+    if manifest.uncovered > 0 {
+        crate::warn!(
+            "{} have no content hash on the platform, they are not covered",
+            report::files(manifest.uncovered)
+        );
+    }
+
+    // 续跑只在"上次中断且未加 -f"时成立; -f 无视旧状态, 从头全量重验
+    // 跳过已有记录会谎报通过, 所以要么续跑要么全量, 没有第三条路
+    let resuming = !force && prev.as_ref().is_some_and(|p| !p.is_complete());
     crate::debug!("resuming: {resuming}");
 
     let mut state = if resuming {

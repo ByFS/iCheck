@@ -82,7 +82,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
 
     match command {
         "check" => {
-            let (positional, revision, source) = check_args(&args[1..])?;
+            let (positional, revision, source, force) = check_args(&args[1..])?;
             if positional.len() > 2 {
                 return Err(Error::Usage(too_many_args(&positional)));
             }
@@ -95,7 +95,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
 
             crate::info!("Root: {}", root.display());
             warn_unoptimized();
-            let outcome = check::run(&root, platform, &model_id, revision.as_deref())?;
+            let outcome = check::run(&root, platform, &model_id, revision.as_deref(), force)?;
             Ok(finish(outcome.non_pass, outcome.hash_mismatch))
         }
         "generate" => {
@@ -146,8 +146,8 @@ const OPTIONS: [&str; 9] = [
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
 /// 只在某个命令下有意义的选项, 用错了就直接说清它属于谁
 const COMMAND_ONLY: [(&str, &str); 4] = [
-    ("-f", "generate"),
-    ("--force", "generate"),
+    ("-f", "check and generate"),
+    ("--force", "check and generate"),
     ("--revision", "check"),
     ("--source", "check"),
 ];
@@ -273,14 +273,15 @@ fn path_and_flags(
     Ok((positional.into_iter().next(), force))
 }
 
-/// check 最多收两个位置参数(路径 / 模型 ID), 外加 --source 与 --revision
+/// check 最多收两个位置参数(路径 / 模型 ID), 外加 --source、--revision 与 --force
 ///
 /// 来源改成选项而不是位置参数: 路径与模型 ID 都能省掉之后, "第一个位置参数到底是
 /// 路径还是来源"就说不清了
-fn check_args(args: &[String]) -> Result<(Vec<String>, Option<String>, Option<Platform>)> {
+fn check_args(args: &[String]) -> Result<(Vec<String>, Option<String>, Option<Platform>, bool)> {
     let mut positional = Vec::new();
     let mut revision = None;
     let mut source = None;
+    let mut force = false;
     let mut it = args.iter();
 
     while let Some(a) = it.next() {
@@ -297,19 +298,20 @@ fn check_args(args: &[String]) -> Result<(Vec<String>, Option<String>, Option<Pl
                     .ok_or_else(|| Error::Usage("--source requires a value".to_string()))?;
                 source = Some(Platform::parse(v).ok_or_else(|| unknown_source(v))?);
             }
+            "-f" | "--force" => force = true,
             // 选项跟在位置参数后面时最容易打错, 不能默默当成路径收下
             other if other.starts_with('-') => return Err(unknown_option("check", other)),
             other => positional.push(other.to_string()),
         }
     }
-    Ok((positional, revision, source))
+    Ok((positional, revision, source, force))
 }
 
 fn print_help() {
     println!("iCheck - AI model integrity checker");
     println!();
     println!("Usage:");
-    println!("  icheck check [<path>] [<author>/<model>] [--source <name>] [--revision <rev>]");
+    println!("  icheck check [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
     println!("  icheck generate [<path>] [-f|--force]");
     println!("  icheck verify [<path>]");
     println!();
@@ -335,8 +337,8 @@ fn print_help() {
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
-    println!("  -f, --force     generate: anchor even if the official check has not fully passed");
-    println!("                  only the precondition is relaxed, official_hash is left untouched");
+    println!("  -f, --force     check: re-verify even if the previous check completed");
+    println!("                  generate: anchor even if the official check has not fully passed");
     println!();
     println!("Exit codes:");
     println!("  0  all good");
