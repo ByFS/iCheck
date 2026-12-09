@@ -184,9 +184,9 @@ fn verify_reports_missing_and_added() {
     assert_eq!(summary(&out, "Result").as_deref(), Some("WARNING"));
 }
 
-/// 只多出文件不算失败: 退出码 0, Result 仍 PASS, 但 Added 单独计数
+/// 只多出文件: 不算失败但集合不完整, Result WARNING, 退出码 1, Added 单独计数
 #[test]
-fn verify_reports_added_only_as_a_pass() {
+fn verify_reports_added_only_as_a_warning() {
     let root = model("added", None);
     assert_eq!(code(&run(&["generate", root_of(&root)])), 0);
 
@@ -194,11 +194,11 @@ fn verify_reports_added_only_as_a_pass() {
 
     let v = run(&["verify", root_of(&root)]);
     let out = stdout(&v);
-    assert_eq!(code(&v), 0, "{out}");
+    assert_eq!(code(&v), 1, "{out}");
     assert!(has_row(&out, "[ADDED]", "extra.txt"), "{out}");
     assert_eq!(summary(&out, "Failed").as_deref(), Some("0"));
     assert_eq!(summary(&out, "Added").as_deref(), Some("1"));
-    assert_eq!(summary(&out, "Result").as_deref(), Some("PASS"));
+    assert_eq!(summary(&out, "Result").as_deref(), Some("WARNING"));
 }
 
 /// 省掉路径: 站在模型目录里直接 verify
