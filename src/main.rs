@@ -97,13 +97,21 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             }
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
-                let code = run_check_one(
+                let code = match run_check_one(
                     root,
                     r.model_id.as_deref(),
                     revision.as_deref(),
                     source,
                     force,
-                )?;
+                ) {
+                    Ok(code) => code,
+                    // 单模型的硬错误 (无记录且推导失败 / 上游 404 / 记录损坏):
+                    // 打印后按退出码 3 计, 不拖死其他模型
+                    Err(e) => {
+                        crate::error!("{e}");
+                        ExitCode::from(3)
+                    }
+                };
                 worst = worst_of(worst, code);
             }
             Ok(worst)
@@ -113,7 +121,14 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             let r = cli::classify_positionals(&positional)?;
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
-                let code = run_generate_one(root, force)?;
+                let code = match run_generate_one(root, force) {
+                    Ok(code) => code,
+                    // 单模型的硬错误: 打印后按退出码 3 计, 不拖死其他模型
+                    Err(e) => {
+                        crate::error!("{e}");
+                        ExitCode::from(3)
+                    }
+                };
                 worst = worst_of(worst, code);
             }
             Ok(worst)
@@ -123,7 +138,15 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             let r = cli::classify_positionals(&positional)?;
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
-                let code = run_verify_one(root)?;
+                let code = match run_verify_one(root) {
+                    Ok(code) => code,
+                    // 单模型的硬错误 (无锚点 / 记录损坏): 打印后按退出码 3 计,
+                    // 不拖死其他模型
+                    Err(e) => {
+                        crate::error!("{e}");
+                        ExitCode::from(3)
+                    }
+                };
                 worst = worst_of(worst, code);
             }
             Ok(worst)
@@ -241,7 +264,14 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     // 每个根独立跑完自己的管道; 单模型内短路, 模型间互不影响, 退出码取最差
     let mut worst = ExitCode::SUCCESS;
     for root in &roots {
-        let code = run_pipeline_one(root, &plan, model_id.as_deref())?;
+        let code = match run_pipeline_one(root, &plan, model_id.as_deref()) {
+            Ok(code) => code,
+            // 单模型的硬错误: 打印后按退出码 3 计, 不拖死其他模型
+            Err(e) => {
+                crate::error!("{e}");
+                ExitCode::from(3)
+            }
+        };
         worst = worst_of(worst, code);
     }
     Ok(worst)
@@ -569,7 +599,7 @@ fn print_help() {
     println!();
     println!("Exit codes:");
     println!("  0  all good");
-    println!("  1  set-level differences only (missing / size / unreadable)");
+    println!("  1  set-level differences only (missing / added / size / unreadable)");
     println!("  2  at least one content hash mismatch");
     println!("  3  tool, upstream, data or usage failure");
     println!();
