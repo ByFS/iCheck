@@ -184,6 +184,23 @@ fn verify_reports_missing_and_added() {
     assert_eq!(summary(&out, "Result").as_deref(), Some("WARNING"));
 }
 
+/// 只多出文件不算失败: 退出码 0, Result 仍 PASS, 但 Added 单独计数
+#[test]
+fn verify_reports_added_only_as_a_pass() {
+    let root = model("added", None);
+    assert_eq!(code(&run(&["generate", root_of(&root)])), 0);
+
+    put(&root, "extra.txt", b"local addition\n");
+
+    let v = run(&["verify", root_of(&root)]);
+    let out = stdout(&v);
+    assert_eq!(code(&v), 0, "{out}");
+    assert!(has_row(&out, "[ADDED]", "extra.txt"), "{out}");
+    assert_eq!(summary(&out, "Failed").as_deref(), Some("0"));
+    assert_eq!(summary(&out, "Added").as_deref(), Some("1"));
+    assert_eq!(summary(&out, "Result").as_deref(), Some("PASS"));
+}
+
 /// 省掉路径: 站在模型目录里直接 verify
 #[test]
 fn verify_without_a_path_uses_the_current_directory() {
