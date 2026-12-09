@@ -233,9 +233,9 @@ Verify Anchor Points   Verify Anchor Points
 2. 从 `anchor_hash.json` 取逐文件清单与大小做集合级比对
 3. 集合级比对
    - `MISSING` 索引有记录但磁盘无文件
-     - `FAIL` 大小不匹配
-     - `UNREADABLE` 存在但读不了(权限 / 不是普通文件)
-     - `ADDED` 磁盘有文件但索引无记录
+   - `FAIL` 大小不匹配
+   - `UNREADABLE` 存在但读不了(权限 / 不是普通文件)
+   - `ADDED` 磁盘有文件但索引无记录
 4. 只对集合级对比通过的文件计算 BLAKE3
 5. 与 `anchor_hash.json` 的基准值比对
 6. 分开输出 "集合级差异" 和 "内容不符" 的结果与汇总
