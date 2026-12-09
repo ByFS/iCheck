@@ -342,7 +342,7 @@ fn print_help() {
     println!();
     println!("Exit codes:");
     println!("  0  all good");
-    println!("  1  set-level differences only (missing / size / added / unreadable)");
+    println!("  1  set-level differences only (missing / size / unreadable)");
     println!("  2  at least one content hash mismatch");
     println!("  3  tool, upstream, data or usage failure");
     println!();
