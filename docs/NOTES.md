@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09T18:40:00+08:00
-updated: 2026-12-09T18:40:00+08:00
+updated: 2026-12-09T19:05:00+08:00
 ---
 
 # NOTES
@@ -25,9 +25,9 @@ updated: 2026-12-09T18:40:00+08:00
 
 ## ADDED 的口径变迁
 
-- 最初文档把 ADDED 计入退出码 1 的 "集合级差异"
-- 实测确认行为从来不是这样: `non_pass = broken + hash_failed` (verify.rs), `result_of(failed, missing)` 不收 added (report.rs), added-only → `Result: PASS` 退出码 0 → 5b0afa7 修文档, 0eafa0c 用 e2e 钉住, 488b369 修帮助文本
-- 已拍板但**未落地** (2026-12-09): ADDED 将与 MISSING 同级, 计入 `WARNING` 与退出码 1; 后端提交落地后本条目改写, 并同步 cli.md 退出码表与 DESIGN.md verify 节
+- 最初文档把 ADDED 计入退出码 1 的 "集合级差异", 但当时的行为从来不是这样: `non_pass = broken + hash_failed`, added 只上报告 → 5b0afa7 对齐文档, 0eafa0c 钉住 added-only = PASS 退出码 0, 488b369 修帮助文本
+- **2026-12-09 用户拍板反转** (cc790ab 落地): ADDED 与 MISSING 同级, `non_pass` 计入 added, added-only → `Result: WARNING` 退出码 1; `Failed` 计数与 FAIL 优先级不变 (内容不符仍 2); 文档三处 (cli.md 退出码表 / verify 节, DESIGN.md verify 节) 已同步
+- 坑: 两次改动方向相反, 判断某次构建的口径以代码为准 (`result_of(failed, missing, added)` 三参即新口径), 不要凭记忆
 
 ## `.msc` / `.mv` 是下载工具的本地元数据
 
@@ -36,7 +36,7 @@ updated: 2026-12-09T18:40:00+08:00
 - ModelScope 上游清单 167 个条目中无此二文件 (0 命中), 现行官方 SDK 源码也搜不到这两个名字
 - `.mv` 是纯文本, 形如 `Revision:master,CreatedAt:1770121019`, 记录下载分支与时间; `.msc` 是二进制 pickle, 含 `Path → 文件名` 结构的下载清单
 - 推断: 老版本 modelscope SDK 或某个基于它的下载器写的, 名字无官方定义
-- 模型推理不读这两个文件; 留着它们会永远挂成 `verify` 的 `ADDED` 行, 处理方式是排除规则或删掉
+- 模型推理不读这两个文件; 留着它们会永远挂成 `verify` 的 `ADDED` 行, 自 cc790ab 起还把整体结果拖成 `WARNING` 退出码 1, 处理方式是排除规则或删掉
 
 坑: 把它们当成模型本体文件写进基准, 换一台机器就没有这两个文件, verify 会报 `MISSING`
 

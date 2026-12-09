@@ -1,6 +1,6 @@
 ---
 created: 2026-09-24T10:54:00+08:00
-updated: 2026-12-01T18:15:00+08:00
+updated: 2026-12-09T19:05:00+08:00
 ---
 
 ## 术语
@@ -235,7 +235,7 @@ Verify Anchor Points   Verify Anchor Points
    - `MISSING` 索引有记录但磁盘无文件
    - `FAIL` 大小不匹配
    - `UNREADABLE` 存在但读不了(权限 / 不是普通文件)
-   - `ADDED` 磁盘有文件但索引无记录: 只上报告(摘要 `Added: N`), 不参与 `Result` 判定与退出码, 只有多余文件时仍 `PASS` 退出码 0
+   - `ADDED` 磁盘有文件但索引无记录: 与 `MISSING` 同级, 摘要单计 `Added: N`, 计入 `Result` 判定与退出码 (多余即 `WARNING` + 1), 不进 `Failed`
 4. 只对集合级对比通过的文件计算 BLAKE3
 5. 与 `anchor_hash.json` 的基准值比对
 6. 分开输出 "集合级差异" 和 "内容不符" 的结果与汇总
