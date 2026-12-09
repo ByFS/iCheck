@@ -1,7 +1,8 @@
 ## 基本用法
 
 ```bash
-./icheck <command> <path>
+./icheck <command> [<dir>...]      # 单步命令形态
+./icheck -cgv [<dir>...]           # 组合标志形态
 ```
 
 command
@@ -14,7 +15,38 @@ command
 
 命令名有首字母别名: `c` = check, `g` = generate, `v` = verify
 
-省略 `<path>` 时用当前目录, 并向上找最近的含 `.iCheck` 的目录; `check` 的模型 ID 与平台默认读 `.iCheck/official/official_hash.json` 里的记录, 首次运行时模型 ID 必须显式给出
+省略 `<dir>` 时用当前目录, 并向上找最近的含 `.iCheck` 的目录; `check` 的模型 ID 按优先级解析: 显式参数 > `.iCheck/official/official_hash.json` 里的记录 > 路径最后两级推导 (`/data/models/deepseek-ai/DeepSeek-V4.1-Flash` 推出 `deepseek-ai/DeepSeek-V4.1-Flash`), 路径不足两级时报错要求给完整路径或显式 ID
+
+### 组合标志与多模型
+
+`-c` / `-g` / `-v` 与 `--check` / `--generate` / `--verify` 选择要跑的步骤, 任意组合 (`-c`, `-cg`, `-cgv`, `--check --verify` 都合法), 与子命令形态互斥, 无论怎么写, 固定按 check → generate → verify 顺序执行 (语义依赖: generate 读 check 的产物, verify 读 generate 的产物); 单个模型内首个非 0 退出码即短路, 后续步骤不再跑
+
+参数分派: 有 check 在场时整行剩余参数归 check (目录, 显式 ID, `--source`, `--revision`, `-f`), generate 复用同一批根目录与 `-f`, verify 只用根目录不收选项; 没有 check 时 rest 里只认目录与 `-f` (归 generate), 出现 `--source` / `--revision` 直接报未知选项
+
+注意 `-v` 现在是 verify 步标志; 查看版本改用 `-V` / `--version` (`-h` / `--help` 不变)
+
+```bash
+# 一条命令走完 check + generate + verify
+./icheck -cgv /data/models/deepseek-ai/DeepSeek-V4.1-Flash --source ms
+
+# 只重锚点并巡检, 不碰官方校验
+./icheck -gv /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+```
+
+多模型: 位置参数里每个存在的目录都是一个模型, 同一套步骤逐个跑, 模型之间互不影响 — 校验失败与单模型的硬错误 (无锚点 / 无记录 / 上游故障, 计为该模型的退出码 3) 都不挡后续模型, 每个模型照常输出自己的结果, 全部跑完后整体退出码取最差的一个 (0 < 1 < 2 < 3); 只有命令级错误 (选项解析与用法, 如未知选项, 首参不是目录) 在循环开始前中止, 一个模型都不跑, 通配符由 shell 展开, 程序本身不做 glob
+
+```bash
+# 整层目录一起巡检, 谁坏了看各自的报告, 退出码是最差的那个
+./icheck -v /data/models/deepseek-ai/*
+echo $?
+
+INFO: Root: /data/models/deepseek-ai/DeepSeek-V3
+...
+INFO: Root: /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+...
+```
+
+第二个位置参数不是目录且形如 `author/model` 时按老式显式模型 ID 处理, 只在单目录时有意义, 多目录同时给显式 ID 会直接报用法错误; 既不是目录也不像 ID 的参数同样报错
 
 ### 输出约定
 
@@ -23,7 +55,7 @@ command
 结果块与摘要是报告, `INFO` / `WARN` / `ERROR` / `DEBUG` 与进度行是日志
 
 ```bash
-./icheck check <path> <author>/<model> --source ms > report.txt 2> run.log
+./icheck check <dir> <author>/<model> --source ms > report.txt 2> run.log
 ```
 
 - `report.txt` 只有报告, 可以直接贴工单, 两次运行的输出也能直接 diff
@@ -86,7 +118,7 @@ command
 `check` 命令请求上游清单并在模型目录中生成官方 Hash, 然后逐个校验本地文件
 
 ```bash
-./icheck check [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f | --force]
+./icheck check [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f | --force]
 ```
 
 source
@@ -371,7 +403,8 @@ Result: FAIL
 | 选项               | 适用       | 说明                                                          |
 | ------------------ | ---------- | ------------------------------------------------------------- |
 | `-h` / `--help`    | 全部       | 帮助, 写在命令后面也生效                                      |
-| `-v` / `--version` | 全部       | 版本                                                          |
+| `-V` / `--version` | 全部       | 版本 (原 `-v` 短标志已让给 verify 步, 见组合标志与多模型)     |
+| `-c` / `-g` / `-v` | 组合形态   | 选择步骤: check / generate / verify, 可簇写 (`-cgv`) 也可长写法, 见组合标志与多模型 |
 | `--debug`          | 全部       | 诊断信息: 请求耗时, 响应解析, 探测数字, 并发窗口决策, 逐文件判定 |
 | `--source <name>`  | `check`    | 上游平台: `ms` / `modelscope`, `hf` / `huggingface`, 默认读记录, 首次默认 `ms` |
 | `--revision <rev>` | `check`    | 钉住上游 revision, 默认平台默认分支                          |
