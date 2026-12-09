@@ -639,3 +639,72 @@ fn generate_works_for_a_one_part_directory() {
     assert_eq!(code(&o), 3, "{}", stderr(&o));
     assert!(stderr(&o).contains("run check first"), "{}", stderr(&o));
 }
+
+/// 单模型的硬错误不拖死别的模型: 好模型照常出结果, 整体退出码取最差 (3)
+#[test]
+fn a_hard_error_in_one_model_does_not_stop_the_others() {
+    let good = model("iso-good", None);
+    assert_eq!(code(&run(&["generate", root_of(&good)])), 0);
+    // 坏目录: 没有 .iCheck, verify 报 "run generate first" (硬错误 3)
+    let orphan = scratch("iso-orphan").join("X");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("config.json"), b"{}").unwrap();
+
+    let o = run(&["verify", root_of(&good), root_of(&orphan)]);
+    let out = stdout(&o);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 3, "{out}");
+    // 好模型照常跑完, 结果段在
+    assert!(out.contains("Result: PASS"), "{out}");
+    // 坏模型的错误也报出来
+    assert!(err.contains("run generate first"), "{err}");
+}
+
+/// 组合管道同样隔离: 一个模型硬错误, 另一个照常跑完自己的 generate -> verify
+#[test]
+fn a_hard_error_in_one_pipeline_does_not_stop_the_others() {
+    let good = model("iso-gv-good", None);
+    let orphan = scratch("iso-gv-orphan").join("X");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("config.json"), b"{}").unwrap();
+
+    let o = run(&["-gv", root_of(&good), root_of(&orphan)]);
+    let out = stdout(&o);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 3, "{out}");
+    // 好模型跑完 generate 与 verify, 两个结果段都在
+    assert_eq!(
+        out.lines().filter(|l| l.trim_start().starts_with("Result:")).count(),
+        2,
+        "{out}"
+    );
+    assert!(err.contains("run check first"), "{err}");
+    assert!(anchor_exists(&good));
+}
+
+/// 两个模型的硬错误各自报告, 互不拖死, 整体退出码 3
+///
+/// 推导失败 (<2 级路径) 无法在 e2e 里可靠构造 (临时目录天然带多级前缀),
+/// 该分支由 cli 单元测试 derives_the_model_id_from_the_path_tail 钉住;
+/// 这里钉的是两个上游 404 的隔离与取最差
+#[test]
+fn check_hard_errors_are_isolated_per_model() {
+    let a = scratch("iso-404-a").join("icheck-e2e/no-such-model-a");
+    let b = scratch("iso-404-b").join("icheck-e2e/no-such-model-b");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::write(a.join("config.json"), b"{}").unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(b.join("config.json"), b"{}").unwrap();
+
+    let o = run(&["check", root_of(&a), root_of(&b)]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 3, "{}", stdout(&o));
+    // 两个模型的 Root 都出现: 循环没有被第一个错误打断
+    assert!(err.contains("no-such-model-a"), "{err}");
+    assert!(err.contains("no-such-model-b"), "{err}");
+    assert!(
+        err.contains("request to upstream failed") || err.contains("unexpected upstream response"),
+        "{err}"
+    );
+}
+
