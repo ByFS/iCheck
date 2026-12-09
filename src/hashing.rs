@@ -59,8 +59,7 @@ impl Streaming for Blake3Stream {
 /// 不能看"每窗口完成的文件字节", 文件大小悬殊时, 一个大文件完成会产生尖峰,
 /// 随后的尾巴会被误判成吞吐崩塌
 ///
-/// TODO 后续可加 posix_fadvise(SEQUENTIAL) / madvise(MADV_SEQUENTIAL);
-///      两个轴不能同时开, 文件内并发只对 BLAKE3 有意义, SHA-256 结构上不可并行
+/// 两个轴不能同时开, 文件内并发只对 BLAKE3 有意义, SHA-256 结构上不可并行
 pub fn hash_file(path: &Path, algo: Algorithm, progress: &AtomicU64) -> Result<(String, u64)> {
     let mut stream: Box<dyn Streaming> = match algo {
         Algorithm::Sha256 => Box::new(Sha256Stream(Sha256::new())),
