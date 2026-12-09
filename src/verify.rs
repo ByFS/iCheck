@@ -11,8 +11,8 @@ use crate::report::{self, Row};
 use crate::walk;
 
 pub struct Outcome {
-    /// 集合级差异与内容不符之和, 决定退出码: 缺失也计入, 多余文件不计入
-    /// 报告里的 Failed 不含 Missing, 所以这个数与报告里的 Failed 不是一回事
+    /// 集合级差异与内容不符之和, 决定退出码: 缺失与多余文件都计入
+    /// 报告里的 Failed 不含 Missing 与 Added, 所以这个数与报告里的 Failed 不是一回事
     pub non_pass: usize,
     /// 其中"内容哈希不符"的条数, 用于与"仅集合级差异"区分退出码
     pub hash_mismatch: usize,
@@ -195,8 +195,9 @@ pub fn run(root: &Path) -> Result<Outcome> {
     let shown = report::print_rows(&rows);
 
     let total = anchor_hash.files.len();
-    let non_pass = broken + hash_failed;
-    let failed = non_pass - missing;
+    // 多余文件与 missing 一样是集合级差异: 计入退出码 1, 但不进 Failed
+    let non_pass = broken + hash_failed + added;
+    let failed = broken + hash_failed - missing;
 
     let mut pairs: Vec<(&str, String)> = vec![
         ("Files", total.to_string()),
@@ -215,7 +216,7 @@ pub fn run(root: &Path) -> Result<Outcome> {
     if shown > 0 {
         println!();
     }
-    report::print_summary(&pairs, report::result_of(failed, missing));
+    report::print_summary(&pairs, report::result_of(failed, missing, added));
 
     Ok(Outcome {
         non_pass,

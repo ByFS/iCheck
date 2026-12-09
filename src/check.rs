@@ -229,7 +229,7 @@ fn report(state: &OfficialHash, details: &HashMap<usize, Vec<String>>, state_pat
     }
     pairs.push(("Failed", failed.to_string()));
     pairs.push(("State", state_path.display().to_string()));
-    report::print_summary(&pairs, report::result_of(failed, missing));
+    report::print_summary(&pairs, report::result_of(failed, missing, 0));
     non_pass
 }
 
