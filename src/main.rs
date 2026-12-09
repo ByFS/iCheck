@@ -90,36 +90,43 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
     match command {
         "check" => {
             let (positional, revision, source, force) = check_args(&args[1..])?;
-            if positional.len() > 2 {
+            let r = cli::classify_positionals(&positional)?;
+            // 老式显式 ID 只在单模型时有意义
+            if r.roots.len() > 1 && r.model_id.is_some() {
                 return Err(Error::Usage(too_many_args(&positional)));
             }
-            let root = cli::resolve_root(positional.first().map(String::as_str))?;
-            let (model_id, platform) = cli::resolve_check(
-                &root,
-                positional.get(1).map(String::as_str),
-                source,
-            )?;
-
-            crate::info!("Root: {}", root.display());
-            warn_unoptimized();
-            let outcome = check::run(&root, platform, &model_id, revision.as_deref(), force)?;
-            Ok(finish(outcome.non_pass, outcome.hash_mismatch))
+            let mut worst = ExitCode::SUCCESS;
+            for root in &r.roots {
+                let code = run_check_one(
+                    root,
+                    r.model_id.as_deref(),
+                    revision.as_deref(),
+                    source,
+                    force,
+                )?;
+                worst = worst_of(worst, code);
+            }
+            Ok(worst)
         }
         "generate" => {
-            let (path, force) = path_and_flags(&args[1..], "generate", true)?;
-            let root = cli::resolve_root(path.as_deref())?;
-            crate::info!("Root: {}", root.display());
-            warn_unoptimized();
-            let outcome = generate::run(&root, force)?;
-            Ok(finish(outcome.non_pass, 0))
+            let (positional, force) = path_and_flags(&args[1..], "generate", true)?;
+            let r = cli::classify_positionals(&positional)?;
+            let mut worst = ExitCode::SUCCESS;
+            for root in &r.roots {
+                let code = run_generate_one(root, force)?;
+                worst = worst_of(worst, code);
+            }
+            Ok(worst)
         }
         "verify" => {
-            let (path, _) = path_and_flags(&args[1..], "verify", false)?;
-            let root = cli::resolve_root(path.as_deref())?;
-            crate::info!("Root: {}", root.display());
-            warn_unoptimized();
-            let outcome = verify::run(&root)?;
-            Ok(finish(outcome.non_pass, outcome.hash_mismatch))
+            let (positional, _) = path_and_flags(&args[1..], "verify", false)?;
+            let r = cli::classify_positionals(&positional)?;
+            let mut worst = ExitCode::SUCCESS;
+            for root in &r.roots {
+                let code = run_verify_one(root)?;
+                worst = worst_of(worst, code);
+            }
+            Ok(worst)
         }
         "help" => {
             print_help();
@@ -130,6 +137,58 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         other => Err(unknown_command(other)),
+    }
+}
+
+/// 单模型的 check: 显式 ID > 记录 > 路径推导 都在 resolve_check 里
+fn run_check_one(
+    root: &std::path::Path,
+    model_given: Option<&str>,
+    revision: Option<&str>,
+    source: Option<Platform>,
+    force: bool,
+) -> Result<ExitCode> {
+    let (model_id, platform) = cli::resolve_check(root, model_given, source)?;
+    crate::info!("Root: {}", root.display());
+    warn_unoptimized();
+    let outcome = check::run(root, platform, &model_id, revision, force)?;
+    Ok(finish(outcome.non_pass, outcome.hash_mismatch))
+}
+
+fn run_generate_one(root: &std::path::Path, force: bool) -> Result<ExitCode> {
+    crate::info!("Root: {}", root.display());
+    warn_unoptimized();
+    let outcome = generate::run(root, force)?;
+    Ok(finish(outcome.non_pass, 0))
+}
+
+fn run_verify_one(root: &std::path::Path) -> Result<ExitCode> {
+    crate::info!("Root: {}", root.display());
+    warn_unoptimized();
+    let outcome = verify::run(root)?;
+    Ok(finish(outcome.non_pass, outcome.hash_mismatch))
+}
+
+/// 多模型取最差 (0 < 1 < 2 < 3), 传数值比较
+fn worst_of(a: ExitCode, b: ExitCode) -> ExitCode {
+    let (av, bv) = (rank_of(a), rank_of(b));
+    if bv > av {
+        b
+    } else {
+        a
+    }
+}
+
+/// 退出码的排序值: 按错误严重程度排, 同码同值
+fn rank_of(code: ExitCode) -> u8 {
+    if code == ExitCode::SUCCESS {
+        0
+    } else if code == ExitCode::from(1) {
+        1
+    } else if code == ExitCode::from(2) {
+        2
+    } else {
+        3
     }
 }
 
@@ -159,67 +218,66 @@ pub fn split_force(plan: &FlagPlan) -> bool {
 fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     let plan = parse_flags(args)?;
 
-    // check 步自己解析 <path> 与模型 ID, 解出的根三段共用
-    let root = if plan.check {
-        let (positional, revision, source, force) = check_args(&plan.rest)?;
-        if positional.len() > 2 {
+    // 位置参数按要跑的步语义解析出根列表: check 在场时整行归 check 的形状
+    // (目录们 + 可选老式 ID), 否则目录们
+    let (roots, model_id) = if plan.check {
+        let (positional, _revision, _source, _force) = check_args(&plan.rest)?;
+        let r = cli::classify_positionals(&positional)?;
+        // 老式显式 ID 只在单模型时有意义
+        if r.roots.len() > 1 && r.model_id.is_some() {
             return Err(Error::Usage(too_many_args(&positional)));
         }
-        let root = cli::resolve_root(positional.first().map(String::as_str))?;
-        let (model_id, platform) = cli::resolve_check(
-            &root,
-            positional.get(1).map(String::as_str),
-            source,
-        )?;
+        (r.roots, r.model_id)
+    } else if plan.generate {
+        let (positional, _) = path_and_flags(&plan.rest, "generate", true)?;
+        let r = cli::classify_positionals(&positional)?;
+        (r.roots, None)
+    } else {
+        let (positional, _) = path_and_flags(&plan.rest, "verify", false)?;
+        let r = cli::classify_positionals(&positional)?;
+        (r.roots, None)
+    };
 
-        crate::info!("Root: {}", root.display());
-        warn_unoptimized();
-        let outcome = check::run(&root, platform, &model_id, revision.as_deref(), force)?;
-        let code = finish(outcome.non_pass, outcome.hash_mismatch);
+    // 每个根独立跑完自己的管道; 单模型内短路, 模型间互不影响, 退出码取最差
+    let mut worst = ExitCode::SUCCESS;
+    for root in &roots {
+        let code = run_pipeline_one(root, &plan, model_id.as_deref())?;
+        worst = worst_of(worst, code);
+    }
+    Ok(worst)
+}
+
+/// 单个模型的组合管道: 固定 check -> generate -> verify, 首个非 0 退出码即停
+fn run_pipeline_one(
+    root: &std::path::Path,
+    plan: &FlagPlan,
+    model_id: Option<&str>,
+) -> Result<ExitCode> {
+    if plan.check {
+        // check 步: --source/--revision 与显式 ID 从 rest 里再解一次,
+        // 传给本模型的 check (多模型时只有路径属于各自的模型)
+        let (_, revision, source, force) = check_args(&plan.rest)?;
+        let code = run_check_one(root, model_id, revision.as_deref(), source, force)?;
         if code != ExitCode::SUCCESS {
             return Ok(code);
         }
-        // check 在场的组合里 generate 顺路跑掉: 它读 check 的产物, 复用 root 与 force
+        // generate 顺路: 复用 root 与 force; verify 收尾
         if plan.generate {
-            let outcome = generate::run(&root, force)?;
-            let code = finish(outcome.non_pass, 0);
+            let code = run_generate_one(root, force)?;
             if code != ExitCode::SUCCESS {
                 return Ok(code);
             }
         }
-        root
     } else if plan.generate {
-        // 无 check: 借 generate 语义解根 (要一个路径, 认 -f); 执行放下面的 generate 块
-        let (path, _) = path_and_flags(&plan.rest, "generate", true)?;
-        let root = cli::resolve_root(path.as_deref())?;
-        crate::info!("Root: {}", root.display());
-        warn_unoptimized();
-        root
-    } else {
-        // 只剩 verify: rest 按 verify 语义解析 (要一个路径, 拒收 -f)
-        let (path, _) = path_and_flags(&plan.rest, "verify", false)?;
-        let root = cli::resolve_root(path.as_deref())?;
-        crate::info!("Root: {}", root.display());
-        warn_unoptimized();
-        root
-    };
-
-    if plan.generate && !plan.check {
-        // check 在场时 generate 已随上面一起跑完, 这里只管无 check 的组合
         let force = plan_force(&plan.rest);
-        let outcome = generate::run(&root, force)?;
-        let code = finish(outcome.non_pass, 0);
+        let code = run_generate_one(root, force)?;
         if code != ExitCode::SUCCESS {
             return Ok(code);
         }
     }
 
     if plan.verify {
-        let outcome = verify::run(&root)?;
-        let code = finish(outcome.non_pass, outcome.hash_mismatch);
-        if code != ExitCode::SUCCESS {
-            return Ok(code);
-        }
+        return run_verify_one(root);
     }
 
     Ok(ExitCode::SUCCESS)
@@ -406,12 +464,13 @@ fn finish(failed: usize, hash_mismatch: usize) -> ExitCode {
     }
 }
 
-/// generate / verify 最多收一个路径, 省掉就用当前目录往上找
+/// generate / verify 的位置参数: 每个都是模型目录, 可以给多个;
+/// 省掉就用当前目录往上找
 fn path_and_flags(
     args: &[String],
     command: &str,
     allow_force: bool,
-) -> Result<(Option<String>, bool)> {
+) -> Result<(Vec<String>, bool)> {
     let mut positional = Vec::new();
     let mut force = false;
 
@@ -425,13 +484,7 @@ fn path_and_flags(
         }
     }
 
-    if positional.len() > 1 {
-        return Err(Error::Usage(format!(
-            "{command} takes at most one <path>, got {} arguments",
-            positional.len()
-        )));
-    }
-    Ok((positional.into_iter().next(), force))
+    Ok((positional, force))
 }
 
 /// check 最多收两个位置参数(路径 / 模型 ID), 外加 --source、--revision 与 --force
@@ -472,16 +525,17 @@ fn print_help() {
     println!("iCheck - AI model integrity checker");
     println!();
     println!("Usage:");
-    println!("  icheck -cgv [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f]");
-    println!("  icheck --check --generate --verify [<path>] ...");
-    println!("  icheck check [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
-    println!("  icheck generate [<path>] [-f|--force]");
-    println!("  icheck verify [<path>]");
+    println!("  icheck -cgv [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f]");
+    println!("  icheck --check --generate --verify [<dir>...] ...");
+    println!("  icheck check [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
+    println!("  icheck generate [<dir>...] [-f|--force]");
+    println!("  icheck verify [<dir>...]");
     println!();
     println!("Defaults:");
-    println!("  <path>            the model directory; without it the current directory is used,");
-    println!("                    or the nearest parent holding .iCheck");
-    println!("  <author>/<model>  read from .iCheck/official/official_hash.json");
+    println!("  <dir>             one or more model directories; without any the current directory");
+    println!("                    is used, or the nearest parent holding .iCheck. the model id for");
+    println!("                    check comes from the record, else from the last two path parts");
+    println!("  <author>/<model>  an explicit model id (single directory only), overriding the record");
     println!("  --source          the platform recorded there, else ms");
     println!();
     println!("Steps (run in this order no matter how you write them):");
@@ -510,6 +564,8 @@ fn print_help() {
     println!();
     println!("Combined steps stop at the first non-zero exit code; in a -cgv run");
     println!("-f goes to both check and generate, and <path> is shared by all steps.");
+    println!("Each directory runs its own pipeline; one model failing does not stop the");
+    println!("others, and the exit code is the worst of them.");
     println!();
     println!("Exit codes:");
     println!("  0  all good");

@@ -243,19 +243,26 @@ fn verify_walks_up_to_the_model_root() {
     assert_eq!(summary(&stdout(&v), "Result").as_deref(), Some("PASS"));
 }
 
-/// 首次 check 缺模型 ID: 报错要带一条能直接复制的命令
+/// 首次 check 无记录: 模型 ID 从路径最后两级推导, 命令里不用再显式给
 #[test]
-fn the_first_check_error_contains_a_runnable_command() {
-    let root = scratch("first-check").join("deepseek-ai/DeepSeek-V4.1-Flash");
+fn the_first_check_derives_the_model_id_from_the_path() {
+    // 推导需要两级路径; 用一个上游必然不存在的模型名, 404 即可钉住"真的在用推导的 ID"
+    let root = scratch("first-check").join("icheck-e2e/no-such-model");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.json"), b"{}").unwrap();
 
     let c = run(&["check", root_of(&root)]);
-    assert_eq!(code(&c), 3);
-    let msg = stderr(&c);
-    assert!(msg.contains("the first time"), "{msg}");
-    assert!(msg.contains("--source modelscope"), "{msg}");
-    assert!(msg.contains("deepseek-ai/DeepSeek-V4.1-Flash"), "{msg}");
+    assert_eq!(code(&c), 3, "{}", stderr(&c));
+    assert!(
+        stderr(&c).contains("Model ID: icheck-e2e/no-such-model"),
+        "{}",
+        stderr(&c)
+    );
+    assert!(
+        stderr(&c).contains("404") || stderr(&c).contains("request to upstream failed"),
+        "{}",
+        stderr(&c)
+    );
 }
 
 /// 来源名打错
@@ -420,13 +427,17 @@ fn short_command_names_are_aliases() {
     assert_eq!(code(&v), 0, "{}", stderr(&v));
     assert_eq!(summary(&stdout(&v), "Result").as_deref(), Some("PASS"));
 
-    // c == check: 首次缺模型 ID, 报错带 the first time, 且不触网
+    // c == check: 无记录时 ID 从路径推导, 上游 404 后退出码 3, 不依赖旧报错
     let root = scratch("alias-check").join("deepseek-ai/X");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.json"), b"{}").unwrap();
     let c = run(&["c", root_of(&root)]);
     assert_eq!(code(&c), 3);
-    assert!(stderr(&c).contains("the first time"), "{}", stderr(&c));
+    assert!(
+        stderr(&c).contains("Model ID: deepseek-ai/X"),
+        "{}",
+        stderr(&c)
+    );
 }
 
 /// -c / -g / -v 分别等价于 check / generate / verify
@@ -442,13 +453,17 @@ fn flag_letters_match_their_commands() {
     assert_eq!(code(&v), 0, "{}", stderr(&v));
     assert_eq!(summary(&stdout(&v), "Result").as_deref(), Some("PASS"));
 
-    // -c == check: 首次缺模型 ID, 报错带 the first time, 且不触网
+    // -c == check: 无记录时 ID 从路径推导, 上游 404 后退出码 3, 不依赖旧报错
     let root = scratch("flags-check").join("deepseek-ai/X");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.json"), b"{}").unwrap();
     let c = run(&["-c", root_of(&root)]);
     assert_eq!(code(&c), 3);
-    assert!(stderr(&c).contains("the first time"), "{}", stderr(&c));
+    assert!(
+        stderr(&c).contains("Model ID: deepseek-ai/X"),
+        "{}",
+        stderr(&c)
+    );
 }
 
 /// -gv / --generate --verify 不触网跑完两步, 长标志与短标志簇等价
@@ -546,4 +561,81 @@ fn help_and_version_work_anywhere() {
     let o = run(&["--version"]);
     assert_eq!(code(&o), 0);
     assert!(stdout(&o).starts_with("icheck "), "{}", stdout(&o));
+}
+
+/// 多模型: 两个已建锚的目录一条命令都验, 各自出 Result, 整体退出码 0
+#[test]
+fn multiple_directories_each_verify() {
+    let a = model("multi-a", None);
+    let b = model("multi-b", None);
+    assert_eq!(code(&run(&["generate", root_of(&a)])), 0);
+    assert_eq!(code(&run(&["generate", root_of(&b)])), 0);
+
+    let o = run(&["verify", root_of(&a), root_of(&b)]);
+    let out = stdout(&o);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    // 两个模型各一段: State 行两条, Result 两个 PASS
+    let states = out.lines().filter(|l| l.starts_with("State:")).count();
+    assert_eq!(states, 2, "{out}");
+    let results = out
+        .lines()
+        .filter(|l| l.trim_start().starts_with("Result: PASS"))
+        .count();
+    assert_eq!(results, 2, "{out}");
+}
+
+/// 多模型取最差: 一个坏模型 (内容不符, 退出码 2) 不拦着好模型跑, 整体 2
+#[test]
+fn multiple_directories_take_the_worst_exit_code() {
+    let good = model("multi-good", None);
+    let bad = model("multi-bad", None);
+    assert_eq!(code(&run(&["generate", root_of(&good)])), 0);
+    assert_eq!(code(&run(&["generate", root_of(&bad)])), 0);
+    // 坏模型: 同长改一个字节 -> 哈希不符
+    let mut data = std::fs::read(bad.join("a.bin")).unwrap();
+    data[100] ^= 0xFF;
+    std::fs::write(bad.join("a.bin"), &data).unwrap();
+
+    let o = run(&["verify", root_of(&good), root_of(&bad)]);
+    let out = stdout(&o);
+    assert_eq!(code(&o), 2, "{out}");
+    // 好模型照常跑完: 两个 Result 段都在
+    let results = out
+        .lines()
+        .filter(|l| l.trim_start().starts_with("Result:"))
+        .count();
+    assert_eq!(results, 2, "{out}");
+}
+
+/// 多模型组合管道: -gv 每个目录各跑 generate -> verify
+#[test]
+fn multiple_directories_run_the_pipeline_each() {
+    let a = model("multi-gv-a", None);
+    let b = model("multi-gv-b", None);
+
+    let o = run(&["-gv", root_of(&a), root_of(&b)]);
+    let err = stderr(&o);
+    let out = stdout(&o);
+    assert_eq!(code(&o), 0, "{err}");
+    // 每模型两段: generate 与 verify 各出一个 Result (共 4), 两个模型各跑一遍
+    let anchors = err.lines().filter(|l| l.contains("Anchor:")).count();
+    assert_eq!(anchors, 2, "{err}");
+    let results = out
+        .lines()
+        .filter(|l| l.trim_start().starts_with("Result: PASS"))
+        .count();
+    assert_eq!(results, 4, "{out}");
+    assert!(anchor_exists(&a) && anchor_exists(&b));
+}
+
+/// 单段路径目录: generate 不依赖 ID 推导 (无记录时按老规则拒绝), 证明推导只属于 check
+#[test]
+fn generate_works_for_a_one_part_directory() {
+    let dir = scratch("one-part").join("X");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.json"), b"{}").unwrap();
+    // 无 official 记录: generate 报数据错误 (码 3), 不依赖 ID 推导
+    let o = run(&["generate", root_of(&dir)]);
+    assert_eq!(code(&o), 3, "{}", stderr(&o));
+    assert!(stderr(&o).contains("run check first"), "{}", stderr(&o));
 }

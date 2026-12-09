@@ -78,30 +78,26 @@ pub fn resolve_check(
         (Some(given), _) => given.to_string(),
         (None, Some(s)) => s.source.model_id.clone(),
         (None, None) => {
-            let id = guess_model_id(root);
-            let shown = id.clone().unwrap_or_else(|| "<author>/<model>".to_string());
-            return Err(Error::Usage(format!(
-                "check needs <author>/<model> the first time, try: icheck check {} --source {} {shown}",
-                root.display(),
-                source.as_str()
-            )));
+            // 没有记录: 从路径最后两级推导; 组件不足两级给不出 author/model
+            match model_id_from_path(root) {
+                Some(id) => id,
+                None => {
+                    return Err(Error::Usage(format!(
+                        "check needs <author>/<model>: {} does not look like <author>/<model>; pass the full path or the model id explicitly",
+                        root.display()
+                    )))
+                }
+            }
         }
     };
 
     Ok((model_id, source))
 }
-
-/// 路径末两段像不像 `author/model`, 而且这个目录里确实有文件
+/// 从路径推导模型 ID: 取最后两级拼成 author/model
 ///
-/// 只用于拼提示里那条可以直接复制的命令, 不自动采用: 猜对了省一次输入,
-/// 猜错了会安静地校验一个错的模型
-///
-/// "里面有文件"这一条是为了挡住 `/data/models` 这类父目录 —— 它也有两段路径,
-/// 但那是用来存放一堆模型的, 猜成 `data/models` 只会把人带偏
-fn guess_model_id(root: &Path) -> Option<String> {
-    if !has_a_file(root) {
-        return None;
-    }
+/// 组件不足两级 (如 `.` 或单段名) 给不出 author/model, 由调用方报错
+/// 提示给完整路径或显式模型 ID; 路径是 shell 展开后的字面目录, 不含通配符
+pub fn model_id_from_path(root: &Path) -> Option<String> {
     let tail: Vec<&str> = root
         .components()
         .rev()
@@ -117,11 +113,62 @@ fn guess_model_id(root: &Path) -> Option<String> {
     }
 }
 
-fn has_a_file(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+/// 位置参数分类: 单模型(路径, 可选显式 ID)或多模型(全是存在的目录)
+///
+/// 第一个参数必须是存在的目录; 第二个参数不是目录且形如 author/model 时
+/// 是老式显式 ID; 所有参数都是存在的目录时是多模型
+pub fn classify_positionals(args: &[String]) -> Result<ClassifyResult> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut model_id: Option<String> = None;
+
+    let mut it = args.iter();
+    let Some(first) = it.next() else {
+        // 没给路径: 用当前目录(含向上查找)作唯一的根
+        let root = resolve_root(None)?;
+        return Ok(ClassifyResult {
+            roots: vec![root],
+            model_id: None,
+        });
     };
-    entries.flatten().any(|e| e.path().is_file())
+    let first_path = PathBuf::from(first);
+    if !first_path.is_dir() {
+        return Err(Error::Usage(format!(
+            "no such directory: {}, the first argument is the model directory on disk",
+            first_path.display()
+        )));
+    }
+    roots.push(first_path);
+
+    for a in it {
+        let p = PathBuf::from(a);
+        if p.is_dir() {
+            roots.push(p);
+        } else if model_id.is_none() && looks_like_model_id(a) {
+            // 老式显式 ID: 第二个参数不是目录且形如 author/model
+            model_id = Some(a.clone());
+        } else {
+            return Err(Error::Usage(format!(
+                "no such directory: {}, pass model directories, or one path plus a model id",
+                p.display()
+            )));
+        }
+    }
+
+    Ok(ClassifyResult { roots, model_id })
+}
+
+/// 模型 ID 的形状: author/model, 两个非空段
+fn looks_like_model_id(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('/').collect();
+    parts.len() == 2 && parts.iter().all(|p| !p.is_empty())
+}
+
+#[derive(Debug)]
+pub struct ClassifyResult {
+    /// 全部是存在的目录: 单模型一个元素, 多模型多个
+    pub roots: Vec<PathBuf>,
+    /// 老式显式模型 ID (仅单模型时有)
+    pub model_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -227,18 +274,16 @@ mod tests {
         assert!(msg.contains("ModelScope") && msg.contains("HuggingFace"), "{msg}");
     }
 
-    /// 首次校验: 两样都得给, 报错里带一条可以直接复制的命令
+    /// 首次校验无记录: 模型 ID 从路径最后两级推导, 不再要求显式给出
     #[test]
-    fn the_first_check_hints_at_a_full_command() {
+    fn the_first_check_derives_the_model_id() {
         let root = scratch("first").join("deepseek-ai/DeepSeek-V4.1-Flash");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("config.json"), b"{}").unwrap();
 
-        let err = resolve_check(&root, None, None).unwrap_err();
-        let msg = format!("{err}");
-        assert!(msg.contains("the first time"), "{msg}");
-        assert!(msg.contains("--source modelscope"), "{msg}");
-        assert!(msg.contains("deepseek-ai/DeepSeek-V4.1-Flash"), "{msg}");
+        let (model, source) = resolve_check(&root, None, None).unwrap();
+        assert_eq!(model, "deepseek-ai/DeepSeek-V4.1-Flash");
+        assert_eq!(source, Platform::ModelScope);
     }
 
     #[test]
@@ -249,26 +294,61 @@ mod tests {
         assert_eq!(source, Platform::ModelScope);
     }
 
+    /// 路径推导: 最后两级拼成 author/model; 组件不足两级给不出
     #[test]
-    fn guesses_the_model_id_from_a_model_directory() {
+    fn derives_the_model_id_from_the_path_tail() {
         let root = scratch("guess").join("deepseek-ai/DeepSeek-V4.1-Flash");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("config.json"), b"{}").unwrap();
 
         assert_eq!(
-            guess_model_id(&root).as_deref(),
+            model_id_from_path(&root).as_deref(),
             Some("deepseek-ai/DeepSeek-V4.1-Flash")
         );
+        // 单段路径: 组件不足两级, 给不出
+        assert_eq!(model_id_from_path(Path::new("/models")).as_deref(), None);
+        assert_eq!(model_id_from_path(Path::new(".")).as_deref(), None);
     }
 
-    /// 存放模型的父目录也是两段路径, 但里面只有目录, 不该猜
+    /// 位置参数分类: dir+dir 多模型; dir+非目录 author/model 显式 ID; 其他报错
     #[test]
-    fn does_not_guess_for_a_parent_directory() {
-        let parent = scratch("guess-parent").join("data/models");
-        fs::create_dir_all(parent.join("deepseek-ai/X")).unwrap();
+    fn classifies_positional_arguments() {
+        let base = scratch("classify");
+        let d1 = base.join("deepseek-ai/A");
+        let d2 = base.join("deepseek-ai/B");
+        fs::create_dir_all(&d1).unwrap();
+        fs::create_dir_all(&d2).unwrap();
 
-        assert_eq!(guess_model_id(&parent).as_deref(), None);
-        assert_eq!(guess_model_id(Path::new("/")).as_deref(), None);
+        // 多模型: 全是存在的目录
+        let args = vec![d1.to_str().unwrap().to_string(), d2.to_str().unwrap().to_string()];
+        let r = classify_positionals(&args).unwrap();
+        assert_eq!(r.roots, vec![d1.clone(), d2.clone()]);
+        assert!(r.model_id.is_none());
+
+        // 单模型 + 老式显式 ID
+        let args = vec![d1.to_str().unwrap().to_string(), "demo/tiny".to_string()];
+        let r = classify_positionals(&args).unwrap();
+        assert_eq!(r.roots, vec![d1.clone()]);
+        assert_eq!(r.model_id.as_deref(), Some("demo/tiny"));
+
+        // 第二个位置参数既不是目录也不像 ID: 报错
+        let args = vec![d1.to_str().unwrap().to_string(), "not-an-id".to_string()];
+        let err = classify_positionals(&args).unwrap_err();
+        assert!(format!("{err}").contains("no such directory"), "{err}");
+
+        // 首参不是目录: 报错
+        let args = vec!["/no/such/dir".to_string()];
+        let err = classify_positionals(&args).unwrap_err();
+        assert!(format!("{err}").contains("no such directory"), "{err}");
+    }
+
+    /// 首次 check 无记录时模型 ID 从路径推导: 解析优先级的第三层
+    #[test]
+    fn derives_the_id_when_there_is_no_record() {
+        let root = scratch("derive-check").join("deepseek-ai/X");
+        fs::create_dir_all(&root).unwrap();
+
+        let (model, _) = resolve_check(&root, None, None).unwrap();
+        assert_eq!(model, "deepseek-ai/X");
     }
 
     /// 组合标志: 有 check 时 rest 整体归 check, generate 拿 force, verify 不接
