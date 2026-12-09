@@ -1,0 +1,68 @@
+---
+created: 2026-12-09T18:40:00+08:00
+updated: 2026-12-09T18:40:00+08:00
+---
+
+# NOTES
+
+会话中确认过的坑与结论的落盘处, 新条目附证据出处, 过时的条目改写而不是删除历史结论时另起新条目说明取代关系
+
+## check 只遍历上游清单
+
+`check` 的循环域是上游清单, 不遍历本地目录, 因此没有排除规则; 本地多出来的文件与它无关, `ADDED` 是 `verify` 的职责
+
+坑: 期望 `check` 报告本地多余文件会落空, 它连这些文件的存在都不感知
+
+## generate `-f` 的 missing 不锚定
+
+`-f` / `--force` 放开 "官方校验必须全通过" 与 "锚点已存在" 两道前置, 但**绝不改写 `official_hash.json` 的状态**
+
+- `missing` 的文件不在本地, 不进 `anchor_hash`, `verify` 的期望集合里也就没有它们, 此后巡检不再报它们缺失
+- `fail` / `unreadable` 的文件仍在本地, 按当前字节照常锚定, 只是没有官方背书
+- "哪些文件没有官方背书" 始终可查: `anchor_index.summary.official_files` 与 `total_files` 的差
+
+坑: 以为 `-f` 之后 verify 还会盯着当初缺失的文件, 实际期望集合已经缩小
+
+## ADDED 的口径变迁
+
+- 最初文档把 ADDED 计入退出码 1 的 "集合级差异"
+- 实测确认行为从来不是这样: `non_pass = broken + hash_failed` (verify.rs), `result_of(failed, missing)` 不收 added (report.rs), added-only → `Result: PASS` 退出码 0 → 5b0afa7 修文档, 0eafa0c 用 e2e 钉住, 488b369 修帮助文本
+- 已拍板但**未落地** (2026-12-09): ADDED 将与 MISSING 同级, 计入 `WARNING` 与退出码 1; 后端提交落地后本条目改写, 并同步 cli.md 退出码表与 DESIGN.md verify 节
+
+## `.msc` / `.mv` 是下载工具的本地元数据
+
+实测 (2026-12-09): 模型目录里出现的 `.msc` 与 `.mv` 两个文件
+
+- ModelScope 上游清单 167 个条目中无此二文件 (0 命中), 现行官方 SDK 源码也搜不到这两个名字
+- `.mv` 是纯文本, 形如 `Revision:master,CreatedAt:1770121019`, 记录下载分支与时间; `.msc` 是二进制 pickle, 含 `Path → 文件名` 结构的下载清单
+- 推断: 老版本 modelscope SDK 或某个基于它的下载器写的, 名字无官方定义
+- 模型推理不读这两个文件; 留着它们会永远挂成 `verify` 的 `ADDED` 行, 处理方式是排除规则或删掉
+
+坑: 把它们当成模型本体文件写进基准, 换一台机器就没有这两个文件, verify 会报 `MISSING`
+
+## 版本号节奏
+
+- `Cargo.toml` 的 `version` 是静态字段, 功能提交从不自动改它; bump 是发布动作, 未 tag 未 push 前同一开发版本号可持续累积
+- tag 规范 (全局 AGENTS.md): 正式版 `vMAJOR.MINOR.PATCH`, 开发阶段 `v0.x.x`, 预发布加后缀 (如 `v0.1.0-rc.1`)
+- `.github/workflows/release.yml` 的 verify job 校验 tag 版本 == `Cargo.toml` 版本, 不一致直接失败
+- 例: `-cgv` 组合标志 (acb6856) 落在 0.2.0 bump (3f75dde) 之前, 所以 0.2.0 已包含它, bump 之后没有新代码提交就不再动版本号
+
+坑: "改了功能为什么二进制还叫旧版本" — 因为没发版, 功能提交与版本 bump 解耦
+
+## 快照续跑的拒绝条件
+
+续跑前 `verify_same_snapshot` 按哈希清单比对, 不依赖平台的 revision 语义, 命中任一条即 `ERROR` 退出码 3:
+
+- 条目数不同
+- 上游新增了记录里没有的文件 (`upstream added {}`)
+- 某文件的 `sha256` 与记录不同 (`upstream changed: sha256 of {} differs`)
+
+处理路径二选一: `--revision` 钉住旧快照, 或删除 `official_hash.json` 从头开始
+
+坑: 上游只改了 README 这类小文件也会导致续跑被拒 (它的 sha256 变了), 这不是工具故障, 是快照身份机制按设计工作; 别去改代码绕过它, 用上面两条路径
+
+## 已完成校验的重跑守卫
+
+上次已跑完 (无 `pending` 条目) 时直接提示退出, 不联网也不重算; `-f` / `--force` 才全量重验, 且 `-f` 无视旧状态, 连中断续跑也跳过
+
+坑: 脚本里无脑循环 `icheck check` 会拿到退出码 3 而不是静默跳过, 需要显式带 `-f`
