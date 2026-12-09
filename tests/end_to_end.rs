@@ -429,6 +429,111 @@ fn short_command_names_are_aliases() {
     assert!(stderr(&c).contains("the first time"), "{}", stderr(&c));
 }
 
+/// -c / -g / -v 分别等价于 check / generate / verify
+#[test]
+fn flag_letters_match_their_commands() {
+    let root = model("flags", None);
+
+    let g = run(&["-g", root_of(&root)]);
+    assert_eq!(code(&g), 0, "{}", stderr(&g));
+    assert_eq!(summary(&stdout(&g), "Result").as_deref(), Some("PASS"));
+
+    let v = run(&["-v", root_of(&root)]);
+    assert_eq!(code(&v), 0, "{}", stderr(&v));
+    assert_eq!(summary(&stdout(&v), "Result").as_deref(), Some("PASS"));
+
+    // -c == check: 首次缺模型 ID, 报错带 the first time, 且不触网
+    let root = scratch("flags-check").join("deepseek-ai/X");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("config.json"), b"{}").unwrap();
+    let c = run(&["-c", root_of(&root)]);
+    assert_eq!(code(&c), 3);
+    assert!(stderr(&c).contains("the first time"), "{}", stderr(&c));
+}
+
+/// -gv / --generate --verify 不触网跑完两步, 长标志与短标志簇等价
+///
+/// 含 -c 的组合要联网, e2e 不覆盖, 短路语义由下面的失败用例钉住
+#[test]
+fn combined_flags_run_the_whole_chain() {
+    let root = model("chain", None);
+
+    let gv = run(&["-gv", root_of(&root)]);
+    let out = stdout(&gv);
+    assert_eq!(code(&gv), 0, "{}", stderr(&gv));
+    assert_eq!(summary(&out, "Result").as_deref(), Some("PASS"));
+
+    // 独立目录: 同一根目录再 generate 会撞锚点守卫, 那是另一个用例的事
+    let long_root = model("chain-long", None);
+    let long = run(&["--generate", "--verify", root_of(&long_root)]);
+    assert_eq!(code(&long), 0, "{}", stderr(&long));
+    assert_eq!(summary(&stdout(&long), "Result").as_deref(), Some("PASS"));
+}
+
+/// 组合中途失败即停: generate 拒绝时不往下跑 verify
+#[test]
+fn combined_flags_stop_at_the_first_failing_step() {
+    // official 里 a.bin 记为 missing, generate 无 -f 会拒绝, 退出码 1
+    let root = model("chain-short", Some("a.bin"));
+
+    let o = run(&["-gv", root_of(&root)]);
+    let out = stdout(&o);
+    assert_eq!(code(&o), 1, "{out}");
+    assert!(stderr(&o).contains("Refusing to anchor"), "{}", stderr(&o));
+    // 没跑到 verify: 锚点没建立, 输出里也没有 verify 的摘要
+    assert!(!anchor_exists(&root), "generate should have refused");
+    assert!(summary(&out, "Anchor").is_none(), "verify must not run:\n{out}");
+}
+
+/// 组合里 -f 只到 generate: -gv -f 不抱怨, 一路跑完
+#[test]
+fn combined_flags_pass_f_to_generate_only() {
+    let root = model("chain-ff", None);
+    // 先生成一次锚点, -f 才有东西可强制
+    assert_eq!(code(&run(&["-g", root_of(&root)])), 0);
+
+    let o = run(&["-gv", root_of(&root), "-f"]);
+    let out = stdout(&o);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(summary(&out, "Result").as_deref(), Some("PASS"));
+}
+
+/// 只写 -v 时 -f 是别人的选项, 直接说明归属 (带正确的步名前缀)
+#[test]
+fn lone_verify_flag_rejects_f() {
+    let root = model("chain-vf", None);
+    let o = run(&["-v", root_of(&root), "-f"]);
+    assert_eq!(code(&o), 3, "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("verify: unknown option -f, it only applies to check and generate"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+/// 只有 -f 没有任何步: 按用法错误处理, 提示要给步
+#[test]
+fn lone_f_without_any_step_is_a_usage_error() {
+    let root = model("chain-lone-f", None);
+    let o = run(&["-f", root_of(&root)]);
+    assert_eq!(code(&o), 3, "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("no steps given"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+/// -v 已给了 verify, 版本只剩 -V 与 --version
+#[test]
+fn version_is_uppercase_v_or_long_flag() {
+    for args in [vec!["-V"], vec!["--version"]] {
+        let o = run(&args);
+        assert_eq!(code(&o), 0, "{:?}", args);
+        assert!(stdout(&o).starts_with("icheck "), "{:?} -> {}", args, stdout(&o));
+    }
+}
+
 /// 帮助与版本写在命令后面也认
 #[test]
 fn help_and_version_work_anywhere() {

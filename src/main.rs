@@ -45,12 +45,13 @@ fn main() -> ExitCode {
         );
     }
 
-    // 问用法的人经常把 -h 写在命令后面, 所以这三个也当全局开关接住
+    // 问用法的人经常把 -h 写在命令后面, 所以 -h/--help 与 -V/--version 也当全局开关接住
+    // -v 已经给了 verify 短标志, 版本只剩 -V 与长标志 --version
     if args.iter().any(|a| a == "-h" || a == "--help") {
         print_help();
         return ExitCode::SUCCESS;
     }
-    if args.iter().any(|a| a == "-v" || a == "--version") {
+    if args.iter().any(|a| a == "-V" || a == "--version") {
         println!("{TOOL}");
         return ExitCode::SUCCESS;
     }
@@ -70,6 +71,12 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             "no command given, run `icheck --help` for usage".to_string(),
         ));
     };
+
+    // 标志形态: 第一个参数以 - 开头且是标志调用 (短标志簇 -cgv 或长标志 --check 等),
+    // 走组合流水线, 与子命令形态互斥
+    if command.starts_with('-') {
+        return flag_pipeline(args);
+    }
 
     // 短别名: c / g / v 是 check / generate / verify 的首字母, 进来先归一成全名,
     // 后面全按全名处理, 未知名字照旧落到 unknown_command
@@ -126,6 +133,160 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
     }
 }
 
+/// 标志调用的解析结果: 要跑哪几步, 剩下传给各步的参数
+pub struct FlagPlan {
+    pub check: bool,
+    pub generate: bool,
+    pub verify: bool,
+    pub rest: Vec<String>,
+}
+
+/// 组合里 generate 步拿不拿 -f (verify 不收 -f)
+///
+/// 有 check 时 rest 整体归 check (路径/模型 ID/--source/--revision/-f 都只它认),
+/// generate 复用 check 的 -f; 无 check 时从 rest 取
+pub fn split_force(plan: &FlagPlan) -> bool {
+    plan_force(&plan.rest)
+}
+
+/// 组合模式: 忽略书写顺序, 固定按 check -> generate -> verify 执行
+///
+/// 语义依赖决定了顺序 (generate 读 check 的产物, verify 读 generate 的产物),
+/// 写 -vc 也先跑 check; 任一步退出码非 0 即停, 全过返回 0
+///
+/// 参数分派: <path> 三段共用; --source/--revision 与模型 ID 传给 check 步;
+/// -f 同时传给 check 与 generate (verify 不收 -f, 现状不变)
+fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
+    let plan = parse_flags(args)?;
+
+    // check 步自己解析 <path> 与模型 ID, 解出的根三段共用
+    let root = if plan.check {
+        let (positional, revision, source, force) = check_args(&plan.rest)?;
+        if positional.len() > 2 {
+            return Err(Error::Usage(too_many_args(&positional)));
+        }
+        let root = cli::resolve_root(positional.first().map(String::as_str))?;
+        let (model_id, platform) = cli::resolve_check(
+            &root,
+            positional.get(1).map(String::as_str),
+            source,
+        )?;
+
+        crate::info!("Root: {}", root.display());
+        warn_unoptimized();
+        let outcome = check::run(&root, platform, &model_id, revision.as_deref(), force)?;
+        let code = finish(outcome.non_pass, outcome.hash_mismatch);
+        if code != ExitCode::SUCCESS {
+            return Ok(code);
+        }
+        // check 在场的组合里 generate 顺路跑掉: 它读 check 的产物, 复用 root 与 force
+        if plan.generate {
+            let outcome = generate::run(&root, force)?;
+            let code = finish(outcome.non_pass, 0);
+            if code != ExitCode::SUCCESS {
+                return Ok(code);
+            }
+        }
+        root
+    } else if plan.generate {
+        // 无 check: 借 generate 语义解根 (要一个路径, 认 -f); 执行放下面的 generate 块
+        let (path, _) = path_and_flags(&plan.rest, "generate", true)?;
+        let root = cli::resolve_root(path.as_deref())?;
+        crate::info!("Root: {}", root.display());
+        warn_unoptimized();
+        root
+    } else {
+        // 只剩 verify: rest 按 verify 语义解析 (要一个路径, 拒收 -f)
+        let (path, _) = path_and_flags(&plan.rest, "verify", false)?;
+        let root = cli::resolve_root(path.as_deref())?;
+        crate::info!("Root: {}", root.display());
+        warn_unoptimized();
+        root
+    };
+
+    if plan.generate && !plan.check {
+        // check 在场时 generate 已随上面一起跑完, 这里只管无 check 的组合
+        let force = plan_force(&plan.rest);
+        let outcome = generate::run(&root, force)?;
+        let code = finish(outcome.non_pass, 0);
+        if code != ExitCode::SUCCESS {
+            return Ok(code);
+        }
+    }
+
+    if plan.verify {
+        let outcome = verify::run(&root)?;
+        let code = finish(outcome.non_pass, outcome.hash_mismatch);
+        if code != ExitCode::SUCCESS {
+            return Ok(code);
+        }
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+/// 拆好的参数里有没有 -f
+fn plan_force(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-f" || a == "--force")
+}
+
+/// 解析标志调用: 前缀里的 -c/-g/-v 短标志簇与 --check/--generate/--verify 长标志
+/// 都算步选择, 可以写任意个; 遇到第一个非标志参数就停止收集
+///
+/// 短标志簇里混进别的字母 (如 -cf) 按打错处理, 借 unknown_option 的提示机制;
+/// 剩下参数原样交给各步的解析器, 让用户拿到他们习惯的报错
+pub fn parse_flags(args: &[String]) -> Result<FlagPlan> {
+    let mut plan = FlagPlan {
+        check: false,
+        generate: false,
+        verify: false,
+        rest: Vec::new(),
+    };
+
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--check" => plan.check = true,
+            "--generate" => plan.generate = true,
+            "--verify" => plan.verify = true,
+            // 遇到其他长选项 (如 --source/--revision) 就归 rest 交给后续解析
+            other if other.starts_with("--") => break,
+            other if other.starts_with('-') => {
+                let chars: Vec<char> = other.chars().skip(1).collect();
+                let has_step = chars.iter().any(|&c| c == 'c' || c == 'g' || c == 'v');
+                if !has_step {
+                    // 完全不含 c/g/v 的短选项 (如 -f): 归 rest, 交给步解析器,
+                    // 错误消息才能带正确的步名 (verify: / generate:)
+                    break;
+                }
+                for ch in chars {
+                    match ch {
+                        'c' => plan.check = true,
+                        'g' => plan.generate = true,
+                        'v' => plan.verify = true,
+                        // 簇里混进别的字母按打错的短选项处理
+                        bad => {
+                            return Err(unknown_option("flag", &format!("-{bad}")));
+                        }
+                    }
+                }
+            }
+            // 路径 / 模型 ID 等非标志参数起, 收集停止
+            _ => break,
+        }
+        idx += 1;
+    }
+
+    if !plan.check && !plan.generate && !plan.verify {
+        return Err(Error::Usage(
+            "no steps given, try -c, -g, -v or a cluster like -cgv".to_string(),
+        ));
+    }
+
+    plan.rest = args[idx..].to_vec();
+    Ok(plan)
+}
+
 /// debug 构建下哈希慢约 20 倍, 而从输出里完全看不出来 —— 开工前直接说破
 ///
 /// 生产机上跑过 debug 二进制, 单线程 SHA-256 只有 0.03 GB/s, 被误当成存储或
@@ -140,7 +301,7 @@ fn warn_unoptimized() {
 /// 提示用的词表
 const COMMANDS: [&str; 4] = ["check", "generate", "verify", "help"];
 const OPTIONS: [&str; 9] = [
-    "-h", "--help", "-v", "--version", "--debug", "-f", "--force", "--revision", "--source",
+    "-h", "--help", "-V", "--version", "--debug", "-f", "--force", "--revision", "--source",
 ];
 /// 来源名, 打错时用来提示
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
@@ -311,6 +472,8 @@ fn print_help() {
     println!("iCheck - AI model integrity checker");
     println!();
     println!("Usage:");
+    println!("  icheck -cgv [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f]");
+    println!("  icheck --check --generate --verify [<path>] ...");
     println!("  icheck check [<path>] [<author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
     println!("  icheck generate [<path>] [-f|--force]");
     println!("  icheck verify [<path>]");
@@ -321,10 +484,15 @@ fn print_help() {
     println!("  <author>/<model>  read from .iCheck/official/official_hash.json");
     println!("  --source          the platform recorded there, else ms");
     println!();
-    println!("Commands:");
-    println!("  check (c)     fetch upstream hashes and verify the local model");
-    println!("  generate (g)  build the local anchor from official_hash.json");
-    println!("  verify (v)    verify the local model against the anchor");
+    println!("Steps (run in this order no matter how you write them):");
+    println!("  -c, --check     fetch upstream hashes and verify the local model");
+    println!("  -g, --generate  build the local anchor from official_hash.json");
+    println!("  -v, --verify    verify the local model against the anchor");
+    println!();
+    println!("Commands (the same steps, one at a time):");
+    println!("  check (c)     same as -c");
+    println!("  generate (g)  same as -g");
+    println!("  verify (v)    same as -v");
     println!("  help          show this help");
     println!();
     println!("Source:");
@@ -333,12 +501,15 @@ fn print_help() {
     println!();
     println!("Options:");
     println!("  -h, --help      show this help");
-    println!("  -v, --version   show the version");
+    println!("  -V, --version   show the version");
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
     println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");
+    println!();
+    println!("Combined steps stop at the first non-zero exit code; in a -cgv run");
+    println!("-f goes to both check and generate, and <path> is shared by all steps.");
     println!();
     println!("Exit codes:");
     println!("  0  all good");
