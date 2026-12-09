@@ -170,7 +170,7 @@ WARN: 37 files have no content hash on the platform, they are not covered
 #### 中断与续跑
 
 - 每条判定结果确定后立即写回 `official_hash.json` 的 `files[].check` 并把整个文件原子重写刷盘, 中断后重跑会跳过已经通过的
-- 只有"上次没跑完"(存在 `pending` 条目)才续跑; 上次已跑完则先提示退出, 加 `-f` / `--force` 才全量重验
+- 续跑只发生在"上次没跑完"(存在 `pending` 条目)且未加 `-f` 时; 上次已跑完则先提示退出, 加 `-f` / `--force` 才全量重验
 - 上游快照变了(条目数不同, 或某个文件的 sha256 变了)会拒绝续跑, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始
 
 ```bash
@@ -375,7 +375,7 @@ Result: FAIL
 | `--debug`          | 全部       | 诊断信息: 请求耗时, 响应解析, 探测数字, 并发窗口决策, 逐文件判定 |
 | `--source <name>`  | `check`    | 上游平台: `ms` / `modelscope`, `hf` / `huggingface`, 默认读记录, 首次默认 `ms` |
 | `--revision <rev>` | `check`    | 钉住上游 revision, 默认平台默认分支                          |
-| `-f` / `--force`   | `check` / `generate` | check: 上次已跑完时强制全量重验; generate: 放开"官方校验必须全通过"这道前置 |
+| `-f` / `--force`   | `check` / `generate` | check: 无视旧状态强制全量重验, 已跑完时越过提示退出, 中断时也不续跑; generate: 放开"官方校验必须全通过"与"锚点已存在"这两道前置 |
 
 环境变量
 
