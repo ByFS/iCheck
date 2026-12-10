@@ -1,6 +1,6 @@
 [package]
 name = "icheck"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 # edition 2024 要 1.85, 但代码里用了 let-chains(if let .. && ..), 那是 1.88 才稳定的
 rust-version = "1.88"
