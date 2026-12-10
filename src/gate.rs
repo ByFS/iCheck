@@ -294,7 +294,8 @@ pub fn max_workers() -> usize {
 /// 进度只给 log 提供内容, 何时画, 怎么清, 非终端怎么办都由 log 决定
 ///
 /// 带上速率是刻意的: 判断"瓶颈在存储还是 CPU"就看它 ——
-/// 速率贴着存储的实测读带宽, 瓶颈在存储; 明显低于它, 瓶颈在 CPU
+/// 速率贴着存储的实测读带宽, 瓶颈在存储; 明显低于它, 瓶颈在 CPU;
+/// 速率稳定时同时给 ETA, 批量模式下一眼看出"还剩多久能轮到下一个模型"
 pub fn print_progress(
     done: usize,
     total: usize,
@@ -308,13 +309,16 @@ pub fn print_progress(
     } else {
         0.0
     };
-    let rate = if rate_bps > 0.0 {
-        format!("  {:.2} GB/s", rate_bps / 1e9)
-    } else {
-        String::new()
-    };
+    let mut parts = String::new();
+    if rate_bps > 0.0 {
+        parts.push_str(&format!("  {:.2} GB/s", rate_bps / 1e9));
+        // 速率可信才给 ETA: 起步窗口的速率不稳, 算出来的剩余时间只会误导
+        let remain = total_bytes.saturating_sub(bytes);
+        let eta = remain as f64 / rate_bps;
+        parts.push_str(&format!("  ETA {}", crate::log::fmt_duration_lossy(eta)));
+    }
     crate::log::set_progress(Some(format!(
-        "  [{done}/{total}] {:.2}/{:.2} GB ({pct:.1}%){rate}  workers: {limit}",
+        "⏳ {done}/{total} files · {:.2}/{:.2} GB ({pct:.1}%){parts} · {limit} workers",
         bytes as f64 / 1e9,
         total_bytes as f64 / 1e9
     )));

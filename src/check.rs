@@ -20,6 +20,10 @@ pub struct Outcome {
     pub non_pass: usize,
     /// 其中"内容哈希不符"的条数, 用于与"仅集合级差异"区分退出码
     pub hash_mismatch: usize,
+    /// 状态行用的计数与耗时: pass/total 与墙钟 (守卫拒绝时 0/0/0s)
+    pub files_pass: usize,
+    pub files_total: usize,
+    pub elapsed: std::time::Duration,
 }
 
 struct Task {
@@ -72,8 +76,8 @@ pub fn run(
     force: bool,
 ) -> Result<Outcome> {
     let state_path = official::path_in(root);
+    let started = Instant::now();
 
-    crate::info!("Source: {}", platform.display_name());
     crate::info!("Model ID: {model_id}");
 
     let prev: Option<OfficialHash> = jsonio::load(&state_path)?;
@@ -214,6 +218,9 @@ pub fn run(
     Ok(Outcome {
         non_pass,
         hash_mismatch,
+        files_pass: state.count(CheckState::Pass),
+        files_total: state.files.len(),
+        elapsed: started.elapsed(),
     })
 }
 

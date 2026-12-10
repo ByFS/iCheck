@@ -24,8 +24,8 @@ pub fn set_terse(on: bool) {
     TERSE.store(on, Ordering::Relaxed);
 }
 
-/// 是否处于精简输出 (批量/管道模式)
-fn terse() -> bool {
+/// 是否处于精简输出 (批量/管道模式): 状态行的归属由它决定
+pub fn terse_on() -> bool {
     TERSE.load(Ordering::Relaxed)
 }
 /// 计数带名词: 1 file / 2 files
@@ -69,7 +69,7 @@ impl Row {
 /// 无条件补的话, 一个全通过的目录会打出一份以空行开头的报告;
 /// 批量/管道模式 (set_terse) 下还省略 [PASS] 行, 全通过的目录不再刷屏
 pub fn print_rows(rows: &[Row]) -> usize {
-    let shown_rows: Vec<&Row> = if terse() {
+    let shown_rows: Vec<&Row> = if terse_on() {
         rows.iter().filter(|r| r.tag != PASS).collect()
     } else {
         rows.iter().collect()

@@ -17,6 +17,12 @@ pub struct Outcome {
     pub non_pass: usize,
     /// 其中"内容哈希不符"的条数, 用于与"仅集合级差异"区分退出码
     pub hash_mismatch: usize,
+    /// 状态行用的计数与耗时: pass/total, missing, added 与墙钟
+    pub files_pass: usize,
+    pub files_total: usize,
+    pub missing: usize,
+    pub added: usize,
+    pub elapsed: std::time::Duration,
 }
 
 /// 集合级比对之后, 每个 anchor 条目的去向
@@ -28,6 +34,7 @@ enum Slot {
 }
 
 pub fn run(root: &Path) -> Result<Outcome> {
+    let started = std::time::Instant::now();
     let index_path = anchor::index_path(root);
     let index: AnchorIndex = jsonio::load(&index_path)?.ok_or_else(|| {
         Error::Data(format!("{} not found, run generate first", index_path.display()))
@@ -232,5 +239,10 @@ pub fn run(root: &Path) -> Result<Outcome> {
     Ok(Outcome {
         non_pass,
         hash_mismatch,
+        files_pass: passed,
+        files_total: total,
+        missing,
+        added,
+        elapsed: started.elapsed(),
     })
 }

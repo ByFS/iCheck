@@ -110,7 +110,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
                 if batch {
-                    b.header(root);
+                    b.begin_model(root, "check");
                 }
                 let code = match run_check_one(
                     root,
@@ -128,7 +128,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                     }
                 };
                 if batch {
-                    b.record(root, vec![step_label("check", code)], code);
+                    b.done_model(root, step_label("check", code), code);
                 }
                 worst = worst_of(worst, code);
             }
@@ -148,7 +148,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
                 if batch {
-                    b.header(root);
+                    b.begin_model(root, "generate");
                 }
                 let code = match run_generate_one(root, force) {
                     Ok(code) => code,
@@ -159,7 +159,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                     }
                 };
                 if batch {
-                    b.record(root, vec![step_label("generate", code)], code);
+                    b.done_model(root, step_label("generate", code), code);
                 }
                 worst = worst_of(worst, code);
             }
@@ -179,7 +179,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
                 if batch {
-                    b.header(root);
+                    b.begin_model(root, "verify");
                 }
                 let code = match run_verify_one(root) {
                     Ok(code) => code,
@@ -191,7 +191,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                     }
                 };
                 if batch {
-                    b.record(root, vec![step_label("verify", code)], code);
+                    b.done_model(root, step_label("verify", code), code);
                 }
                 worst = worst_of(worst, code);
             }
@@ -214,11 +214,11 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
 
 /// 批量/管道模式: 一次跑多于一步, 或不止一个模型
 ///
-/// 精简输出 (省 pass 行, 关普通 INFO), 每模型打分隔线, 全部跑完打总表;
-/// 单命令单模型不进这里, 输出一行不改
+/// 精简输出 (省 pass 行, 关普通 INFO), 每模型完成打一行结果,
+/// 全部跑完打总表; 单命令单模型不进这里, 输出一行不改
 struct BatchRun {
-    /// 总表行: (模型路径, 各步结果, 该模型退出码)
-    rows: Vec<(String, Vec<String>, ExitCode)>,
+    /// 完成行: (模型路径, 状态文案, 该模型退出码)
+    rows: Vec<(String, String, ExitCode)>,
 }
 
 impl BatchRun {
@@ -232,42 +232,49 @@ impl BatchRun {
         log::set_info_off(true);
     }
 
-    /// 每个模型开始: 分隔线 (始终可见, 不过 INFO 过滤)
-    fn header(&self, root: &std::path::Path) {
-        log::raw_line(&format!("==== Root: {} ====", root.display()));
+    /// 每个模型开始: 进度行带模型名 (上下文拼进每次重画)
+    fn begin_model(&self, root: &std::path::Path, step: &str) {
+        log::set_progress_ctx(Some(format!("{}·{}", root.display(), step)));
     }
 
-    fn record(&mut self, root: &std::path::Path, steps: Vec<String>, code: ExitCode) {
-        self.rows
-            .push((root.display().to_string(), steps, code));
+    /// 每个模型完成: `[ 3/14] <path>  ✓ PASS · 91/91 files · 3m12s`
+    ///
+    /// 序号对齐两位; 非终端环境与终端格式一致, 只是不做原地刷新
+    fn done_model(&mut self, root: &std::path::Path, status: String, code: ExitCode) {
+        log::set_progress_ctx(None);
+        let idx = self.rows.len() + 1;
+        log::raw_line(&format!("[{:>2}] {}  {}", idx, root.display(), status));
+        self.rows.push((root.display().to_string(), status, code));
     }
 
-    /// 全部跑完: stderr 打总表, 每模型一行
+    /// 全部跑完: 总表, 序号 | 路径 | 结果 | 退出码
     fn summary(&self) {
         if self.rows.is_empty() {
             return;
         }
         log::raw_line("");
-        log::raw_line("==== Summary ====");
-        for (root, steps, code) in &self.rows {
-            let joined = if steps.is_empty() {
-                "-".to_string()
-            } else {
-                steps.join(" | ")
-            };
-            log::raw_line(&format!("{root}: {joined} | exit {}", rank_of(*code)));
+        log::raw_line("──── Summary ────");
+        for (i, (root, status, code)) in self.rows.iter().enumerate() {
+            log::raw_line(&format!(
+                "[{:>2}] {}  {} · exit {}",
+                i + 1,
+                root,
+                status,
+                rank_of(*code)
+            ));
         }
     }
 }
 
-/// 一步的结果文案, 给总表用
+/// 一步的结果文案, 完成行/总表共用: 图标 | 步 | 结果
 fn step_label(step: &str, code: ExitCode) -> String {
     match rank_of(code) {
-        0 => format!("{step}: pass"),
-        3 => format!("{step}: error"),
-        n => format!("{step}: fail({n})"),
+        0 => format!("✓ {step} pass"),
+        3 => format!("✗ {step} error"),
+        n => format!("✗ {step} fail({n})"),
     }
 }
+
 fn run_check_one(
     root: &std::path::Path,
     model_given: Option<&str>,
@@ -279,21 +286,69 @@ fn run_check_one(
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = check::run(root, platform, &model_id, revision, force)?;
-    Ok(finish(outcome.non_pass, outcome.hash_mismatch))
+    let code = finish(outcome.non_pass, outcome.hash_mismatch);
+    // 单命令末尾状态行 (批量模式的行由 BatchRun 打)
+    status_line("check", &outcome_status(&code)
+        .replace("{n}", &format!("{}/{}", outcome.files_pass, outcome.files_total))
+        .replace("{t}", &log::fmt_duration(outcome.elapsed)));
+    Ok(code)
 }
 
 fn run_generate_one(root: &std::path::Path, force: bool) -> Result<ExitCode> {
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = generate::run(root, force)?;
-    Ok(finish(outcome.non_pass, 0))
+    let code = finish(outcome.non_pass, 0);
+    status_line("generate", &outcome_status(&code)
+        .replace("{n}", &format!("{} files", outcome.files_anchored))
+        .replace("{t}", &log::fmt_duration(outcome.elapsed)));
+    Ok(code)
 }
 
 fn run_verify_one(root: &std::path::Path) -> Result<ExitCode> {
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = verify::run(root)?;
-    Ok(finish(outcome.non_pass, outcome.hash_mismatch))
+    let code = finish(outcome.non_pass, outcome.hash_mismatch);
+    // WARNING 是"集合不完整": 细节列缺失与多余, 数字位仍是被验过的文件比
+    let detail = if rank_of(code) == 1 && outcome.hash_mismatch == 0 {
+        let mut parts = Vec::new();
+        if outcome.missing > 0 {
+            parts.push(format!("missing {}", outcome.missing));
+        }
+        if outcome.added > 0 {
+            parts.push(format!("added {}", outcome.added));
+        }
+        format!("⚠ WARNING · {} · {}", parts.join(" · "), log::fmt_duration(outcome.elapsed))
+    } else {
+        outcome_status(&code)
+            .replace("{n}", &format!("{}/{}", outcome.files_pass, outcome.files_total))
+            .replace("{t}", &log::fmt_duration(outcome.elapsed))
+    };
+    status_line("verify", &detail);
+    Ok(code)
+}
+
+/// 状态行的结果段模板: {n} 数字位, {t} 耗时位
+///
+/// WARNING 带缺失/多余的细节, FAIL 带退出码, 守卫/硬错误的耗时为 0s
+fn outcome_status(code: &ExitCode) -> String {
+    match rank_of(*code) {
+        0 => "✓ PASS · {n} · {t}".to_string(),
+        3 => "✗ error".to_string(),
+        n => format!("✗ FAIL · exit {n} · {{t}}"),
+    }
+}
+
+/// 打一条状态行到 stderr: 图标 | 命令 | 结果 | 数字 | 耗时
+///
+/// 批量模式由 BatchRun 拼序号前缀后转 raw_line; 单命令直接打
+fn status_line(step: &str, detail: &str) {
+    if crate::report::terse_on() {
+        // 批量模式: 完成行由 BatchRun 统一打 (带序号), 这里不打
+        return;
+    }
+    log::raw_line(&format!("{step} {detail}"));
 }
 
 /// 多模型取最差 (0 < 1 < 2 < 3), 传数值比较
@@ -380,7 +435,7 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     let mut worst = ExitCode::SUCCESS;
     for root in &roots {
         if batch {
-            b.header(root);
+            b.begin_model(root, "check");
         }
         let (code, labels) = match run_pipeline_one(root, &plan, model_id.as_deref()) {
             Ok((code, labels)) => (code, labels),
@@ -391,7 +446,12 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
             }
         };
         if batch {
-            b.record(root, labels, code);
+            let status = if labels.is_empty() {
+                "✗ error".to_string()
+            } else {
+                labels.join(" | ")
+            };
+            b.done_model(root, status, code);
         }
         worst = worst_of(worst, code);
     }

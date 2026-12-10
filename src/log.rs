@@ -85,6 +85,50 @@ pub fn raw_line(text: &str) {
     write_line(text);
 }
 
+/// 进度行的模型上下文: 批量/管道模式下带模型名与步骤, 单命令为 None
+///
+/// 进度内容 (字节数/速率) 由哈希层提供, 上下文由这里统一拼进前缀,
+/// 让每个进度行一眼看出"在哪个模型上干活"
+static PROGRESS_CTX: Mutex<Option<String>> = Mutex::new(None);
+
+/// 设置进度行上下文 (模型名 + 步骤), None 清除
+pub fn set_progress_ctx(ctx: Option<String>) {
+    *PROGRESS_CTX.lock().unwrap() = ctx;
+    if let Some(t) = progress_text() {
+        redraw_progress(&t);
+    }
+}
+
+/// 拿当前上下文前缀; 供进度行拼接
+fn progress_prefix() -> String {
+    PROGRESS_CTX
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|c| format!("{c} "))
+        .unwrap_or_default()
+}
+
+/// 耗时的人话格式: 秒级 <60s 用 "12s" / "4.5s", 分钟级 "3m12s", 小时级 "1h02m"
+pub fn fmt_duration(d: std::time::Duration) -> String {
+    fmt_duration_lossy(d.as_secs_f64())
+}
+
+/// 同上, 接秒数: ETA 这类本来就是估算, 用 lossy 值就够
+pub fn fmt_duration_lossy(secs: f64) -> String {
+    if secs < 60.0 {
+        format!("{secs:.1}s")
+    } else if secs < 3600.0 {
+        let m = (secs / 60.0) as u64;
+        let s = (secs - m as f64 * 60.0) as u64;
+        format!("{m}m{s:02}s")
+    } else {
+        let h = (secs / 3600.0) as u64;
+        let m = ((secs - h as f64 * 3600.0) / 60.0) as u64;
+        format!("{h}h{m:02}m")
+    }
+}
+
 fn emit(level: &str, stamp: Option<String>, args: fmt::Arguments<'_>) {
     let mut line = String::with_capacity(128);
     line.push_str(level);
@@ -115,23 +159,29 @@ fn write_line(text: &str) {
 
 /// 画进度行, 传 None 收工
 ///
-/// 非终端直接不画: 否则 \r 与转义序列会被写进重定向的日志
+/// 非终端直接不画: 否则 \r 与转义序列会被写进重定向的日志;
+/// 画之前把模型上下文前缀拼上, 批量模式每个进度行都带模型名
 pub fn set_progress(text: Option<String>) {
     if !std::io::stderr().is_terminal() {
         return;
     }
+    let full = text.map(|t| format!("{}{t}", progress_prefix()));
     {
-        *PROGRESS.lock().unwrap() = text.clone();
+        *PROGRESS.lock().unwrap() = full.clone();
     }
+    if let Some(t) = &full {
+        redraw_progress(t);
+    } else {
+        let mut err = std::io::stderr().lock();
+        let _ = write!(err, "\r\x1b[2K");
+        let _ = err.flush();
+    }
+}
+
+/// 重画进度行: 清行再写, 不动锁
+fn redraw_progress(text: &str) {
     let mut err = std::io::stderr().lock();
-    match &text {
-        Some(t) => {
-            let _ = write!(err, "\r\x1b[2K{t}");
-        }
-        None => {
-            let _ = write!(err, "\r\x1b[2K");
-        }
-    }
+    let _ = write!(err, "\r\x1b[2K{text}");
     let _ = err.flush();
 }
 
