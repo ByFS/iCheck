@@ -33,7 +33,7 @@ command
 ./icheck -gv /data/models/deepseek-ai/DeepSeek-V4.1-Flash
 ```
 
-多模型: 位置参数里每个存在的目录都是一个模型, 同一套步骤逐个跑, 模型之间互不影响 — 校验失败与单模型的硬错误 (无锚点 / 无记录 / 上游故障, 计为该模型的退出码 3) 都不挡后续模型, 每个模型照常输出自己的结果, 全部跑完后整体退出码取最差的一个 (0 < 1 < 2 < 3); 只有命令级错误 (选项解析与用法, 如未知选项, 首参不是目录) 在循环开始前中止, 一个模型都不跑, 通配符由 shell 展开, 程序本身不做 glob
+多模型: 位置参数里每个存在的目录都是一个模型, 同一套步骤逐个跑, 模型之间互不影响 — 校验失败与单模型的硬错误 (无锚点 / 无记录 / 上游故障, 计为该模型的退出码 3) 都不挡后续模型, 每个模型照常输出自己的结果 (批量精简与总表见输出约定), 全部跑完后整体退出码取最差的一个 (0 < 1 < 2 < 3); 只有命令级错误 (选项解析与用法, 如未知选项, 首参不是目录) 在循环开始前中止, 一个模型都不跑, 通配符由 shell 展开, 程序本身不做 glob
 
 ```bash
 # 整层目录一起巡检, 谁坏了看各自的报告, 退出码是最差的那个
@@ -114,6 +114,31 @@ WARN: 2 files are excluded by the exclude list, they are not in the baseline
 | `ERROR` | 失败退出, 对应退出码 3        | 无     |
 
 `ERROR` 只留给退出码 3 的故障, 校验不通过(退出码 1 与 2)是"活干完了", 不算工具出错
+
+**批量与管道精简**
+
+组合标志步数多于 1, 或模型目录多于 1 (子命令形态同样), 即进入批量输出; 单命令单模型完全不进批量, 输出与从前逐字节一致:
+
+- stdout 省略 `[PASS]` 行, 每模型只留非 pass 行与摘要块; `FAIL` / `MISSING` / `ADDED` 等照常成行
+- stderr 关掉普通 `INFO`, 只留 `WARN` / `ERROR` 与结构行; `--info` 恢复全量 `INFO`, `--debug` 隐含它 (注意: 恢复的只是 INFO 行, `[PASS]` 省略与总表不回退)
+- 每模型开始前打一条分隔线 `==== Root: <path> ====`, 全部跑完打 `==== Summary ====` 总表, 每模型一行 `<path>: <步>: <结果> | <步>: <结果> | exit n` (管道跑多步时有多个 `步: 结果` 段), 结果为 `pass` / `fail(n)` / `error`; 管道形态的模型级硬错误在总表记 `-` (原因在 `ERROR` 行), 子命令形态记 `<步>: error`
+- 进度行独立于级别过滤, 终端下不受精简影响
+
+```bash
+# 模拟数据: 两个正常模型加一个没锚点的, 批量巡检
+./icheck -v /data/models/deepseek-ai/A /data/models/deepseek-ai/B /data/models/deepseek-ai/C
+==== Root: /data/models/deepseek-ai/A ====
+==== Root: /data/models/deepseek-ai/B ====
+==== Root: /data/models/deepseek-ai/C ====
+ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not found, run generate first
+
+==== Summary ====
+/data/models/deepseek-ai/A: verify: pass | exit 0
+/data/models/deepseek-ai/B: verify: fail(2) | exit 2
+/data/models/deepseek-ai/C: - | exit 3
+```
+
+整体退出码仍是各模型取最差; 报告与日志双流契约不变, 精简只是少打行, 贴工单时 stdout 依然自洽
 
 **结果标签**
 
@@ -449,7 +474,8 @@ Result: FAIL
 | `-h` / `--help`    | 全部       | 帮助, 写在命令后面也生效                                      |
 | `-V` / `--version` | 全部       | 版本 (原 `-v` 短标志已让给 verify 步, 见组合标志与多模型)     |
 | `-c` / `-g` / `-v` | 组合形态   | 选择步骤: check / generate / verify, 可簇写 (`-cgv`) 也可长写法, 见组合标志与多模型 |
-| `--debug`          | 全部       | 诊断信息: 请求耗时, 响应解析, 探测数字, 并发窗口决策, 逐文件判定 |
+| `--debug`          | 全部       | 诊断信息: 请求耗时, 响应解析, 探测数字, 并发窗口决策, 逐文件判定; 隐含 `--info` |
+| `--info`           | 全部       | 批量/管道精简模式下恢复全量 `INFO` 行 (单命令本就全量, 无效果) |
 | `--source <name>`  | `check`    | 上游平台: `ms` / `modelscope`, `hf` / `huggingface`, 默认读记录, 首次默认 `ms` |
 | `--revision <rev>` | `check`    | 钉住上游 revision, 默认平台默认分支                          |
 | `-f` / `--force`   | `check` / `generate` | check: 无视旧状态强制全量重验, 已跑完时越过提示退出, 中断时也不续跑; generate: 放开"官方校验必须全通过"与"锚点已存在"这两道前置 |
