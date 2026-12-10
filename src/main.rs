@@ -598,6 +598,11 @@ fn print_help() {
     println!("Each directory runs its own pipeline; one model failing does not stop the");
     println!("others, and the exit code is the worst of them.");
     println!();
+    println!("Default ignores (never reported, not part of any baseline):");
+    println!("  .msc  .mv  .DS_Store  Thumbs.db  .Spotlight-V100  desktop.ini  __MACOSX");
+    println!("Per-model excludes: <root>/.iCheck/exclude, one glob per line; check");
+    println!("refuses to resume when that list changed, -f rebuilds the baseline.");
+    println!();
     println!("Exit codes:");
     println!("  0  all good");
     println!("  1  set-level differences only (missing / added / size / unreadable)");

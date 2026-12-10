@@ -708,3 +708,97 @@ fn check_hard_errors_are_isolated_per_model() {
     );
 }
 
+
+/// 内置默认忽略: 下载工具与系统垃圾文件不报 ADDED, verify 照常 PASS
+#[test]
+fn built_in_ignores_never_show_up_as_added() {
+    let root = model("builtin-ignore", None);
+    assert_eq!(code(&run(&["generate", root_of(&root)])), 0);
+
+    put(&root, ".msc", b"modelscope downloader metadata\n");
+    put(&root, ".DS_Store", b"mac junk\n");
+
+    let v = run(&["verify", root_of(&root)]);
+    let out = stdout(&v);
+    assert_eq!(code(&v), 0, "{out}");
+    assert!(!out.contains("[ADDED]"), "{out}");
+    assert_eq!(summary(&out, "Result").as_deref(), Some("PASS"));
+}
+
+/// 自定义排除: .iCheck/exclude 里的模式命中本地文件, 不与 ADDED 计数
+#[test]
+fn custom_excludes_hide_matching_files() {
+    let root = model("custom-exclude", None);
+    // 先写清单再建锚: generate 不感知它, 但 verify 现读清单
+    put(&root, ".iCheck/exclude", b"junk.bin\n");
+    assert_eq!(code(&run(&["generate", root_of(&root)])), 0);
+
+    put(&root, "junk.bin", b"ignored by the custom list\n");
+    put(&root, "extra.txt", b"local addition\n");
+
+    let v = run(&["verify", root_of(&root)]);
+    let out = stdout(&v);
+    assert_eq!(code(&v), 1, "{out}");
+    // junk.bin 被排除, 只有 extra.txt 算多出来的
+    assert!(!out.contains("junk.bin"), "{out}");
+    assert!(has_row(&out, "[ADDED]", "extra.txt"), "{out}");
+    assert_eq!(summary(&out, "Added").as_deref(), Some("1"));
+}
+
+/// 记录里的排除清单与当前 .iCheck/exclude 不一致: check 在联网之前拒绝
+#[test]
+fn a_changed_exclude_list_refuses_to_resume() {
+    let root = scratch("exclude-changed").join("icheck-e2e/model");
+    std::fs::create_dir_all(root.join(".iCheck/official")).unwrap();
+    std::fs::write(root.join("config.json"), b"{}").unwrap();
+    // 记录里写旧清单, 磁盘上写另一个: 口径变了
+    let state = r#"{"tool":"icheck test","fetched_at":"2026-01-01T00:00:00+08:00","source":{"platform":"modelscope","model_id":"demo/tiny","url":"u"},"files":[],"excludes":["old"]}"#;
+    std::fs::write(
+        root.join(".iCheck/official/official_hash.json"),
+        state,
+    )
+    .unwrap();
+    std::fs::write(root.join(".iCheck/exclude"), b"new-list\n").unwrap();
+
+    let o = run(&["check", root_of(&root)]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 3, "{err}");
+    assert!(err.contains("exclude list changed"), "{err}");
+    // 拒绝发生在 fetch 之前: 不触网, 错误里没有请求失败
+    assert!(!err.contains("request to upstream failed"), "{err}");
+}
+
+/// -f 无视清单不一致, 从零重建基线: 拒绝让路, 走到联网那一步
+#[test]
+fn force_bypasses_the_exclude_list_refusal() {
+    let root = scratch("exclude-forced").join("icheck-e2e/model");
+    std::fs::create_dir_all(root.join(".iCheck/official")).unwrap();
+    std::fs::write(root.join("config.json"), b"{}").unwrap();
+    let state = r#"{"tool":"icheck test","fetched_at":"2026-01-01T00:00:00+08:00","source":{"platform":"modelscope","model_id":"demo/tiny","url":"u"},"files":[],"excludes":["old"]}"#;
+    std::fs::write(
+        root.join(".iCheck/official/official_hash.json"),
+        state,
+    )
+    .unwrap();
+    std::fs::write(root.join(".iCheck/exclude"), b"new-list\n").unwrap();
+
+    let o = run(&["check", root_of(&root), "-f"]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 3, "{err}");
+    assert!(!err.contains("exclude list changed"), "{err}");
+    // 离线时下一步是上游请求失败, 证明 -f 真的越过了拒绝
+    assert!(
+        err.contains("request to upstream failed") || err.contains("unexpected upstream response"),
+        "{err}"
+    );
+}
+
+/// 帮助文本里写明默认忽略清单与自定义排除文件的位置
+#[test]
+fn help_lists_the_default_ignores_and_the_exclude_file() {
+    let o = run(&["--help"]);
+    let out = stdout(&o);
+    assert_eq!(code(&o), 0, "{out}");
+    assert!(out.contains(".msc"), "{out}");
+    assert!(out.contains(".iCheck/exclude"), "{out}");
+}
