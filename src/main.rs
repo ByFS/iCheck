@@ -2,6 +2,7 @@ mod anchor;
 mod check;
 mod cli;
 mod error;
+mod exclude;
 mod gate;
 mod generate;
 mod hashing;

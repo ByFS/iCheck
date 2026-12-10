@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
+use crate::exclude;
 use crate::gate::{self, Gate, Governor};
 use crate::hashing::{self, Algorithm};
 use crate::jsonio;
@@ -89,6 +90,19 @@ pub fn run(
         }
     );
 
+    // 自定义排除清单: 与上次建基线用的必须一致, 否则基线口径变了, 续跑没有意义
+    // 放在 fetch 之前, 被拒绝时不触网; -f 从零重建基线, 新清单天然适用, 不挡
+    let excludes = exclude::load(root)?;
+    if let Some(p) = &prev {
+        if p.excludes != excludes && !force {
+            return Err(Error::Upstream(format!(
+                "the exclude list changed since {} was built; \
+                 restore .iCheck/exclude, re-run with -f/--force, or delete the record",
+                state_path.display()
+            )));
+        }
+    }
+
     // 上次已跑完时不再静默全量重验: 先提示退出, -f/--force 才真正重来,
     // 否则一次误跑就是整个模型的重读重算
     if let Some(p) = &prev {
@@ -116,6 +130,22 @@ pub fn run(
         );
     }
 
+    // 排除清单命中上游清单的条目不进基线, 也不计 missing;
+    // 与"没给哈希"同为口径问题, 数量单独 WARN 让人看见
+    let entries: Vec<upstream::Entry> = manifest
+        .entries
+        .iter()
+        .filter(|e| !exclude::is_excluded(&e.name, &excludes))
+        .cloned()
+        .collect();
+    let excluded = manifest.entries.len() - entries.len();
+    if excluded > 0 {
+        crate::warn!(
+            "{} are excluded by the exclude list, they are not in the baseline",
+            report::files(excluded)
+        );
+    }
+
     // 续跑只在"上次中断且未加 -f"时成立; -f 无视旧状态, 从头全量重验
     // 跳过已有记录会谎报通过, 所以要么续跑要么全量, 没有第三条路
     let resuming = !force && prev.as_ref().is_some_and(|p| !p.is_complete());
@@ -125,7 +155,7 @@ pub fn run(
         let p = prev.as_ref().unwrap();
         // 跨快照不能续跑: 已记录的 pass/fail 属于旧快照, 续下去没有意义
         verify_same_snapshot(p, &manifest)?;
-        let mut s = OfficialHash::new(platform, model_id, &manifest.entries);
+        let mut s = OfficialHash::new(platform, model_id, &entries, excludes.clone());
         let old: HashMap<&str, CheckState> =
             p.files.iter().map(|f| (f.name.as_str(), f.check)).collect();
         for f in s.files.iter_mut() {
@@ -137,7 +167,7 @@ pub fn run(
         s.fetched_at = p.fetched_at.clone();
         s
     } else {
-        OfficialHash::new(platform, model_id, &manifest.entries)
+        OfficialHash::new(platform, model_id, &entries, excludes.clone())
     };
 
     // 建任务: 续跑时只有 pass 且本地大小仍与记录一致的才跳过, 其余一律重算

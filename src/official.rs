@@ -60,6 +60,10 @@ pub struct OfficialHash {
     pub tool: String,
     pub fetched_at: String,
     pub source: Source,
+    /// 建立基线时生效的自定义排除清单, 一致性检查据此比对
+    /// 旧记录缺该字段时为空列表
+    #[serde(default)]
+    pub excludes: Vec<String>,
     pub files: Vec<FileEntry>,
 }
 
@@ -70,7 +74,13 @@ pub fn path_in(root: &Path) -> PathBuf {
 
 impl OfficialHash {
     /// 从上游清单新建, 全部条目为 pending按 name 字节序排序, 保证输出与并发无关
-    pub fn new(platform: Platform, model_id: &str, entries: &[Entry]) -> Self {
+    /// excludes 是建基线时生效的自定义排除清单, 原样落盘供续跑一致性检查
+    pub fn new(
+        platform: Platform,
+        model_id: &str,
+        entries: &[Entry],
+        excludes: Vec<String>,
+    ) -> Self {
         let mut files: Vec<FileEntry> = entries
             .iter()
             .map(|e| FileEntry {
@@ -91,6 +101,7 @@ impl OfficialHash {
                 model_id: model_id.to_string(),
                 url: platform.page_url(model_id),
             },
+            excludes,
             files,
         }
     }

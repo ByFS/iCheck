@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::anchor::{self, AnchorHash, AnchorIndex};
 use crate::error::{Error, Result};
+use crate::exclude;
 use crate::hashing::Algorithm;
 use crate::jsonio;
 use crate::path;
@@ -107,11 +108,21 @@ pub fn run(root: &Path) -> Result<Outcome> {
     }
 
     // 本地多出来的文件
+    // 两层排除: 内置清单 + 当前的 .iCheck/exclude (每次现读, 不依赖锚点里存的)
+    // 命中排除的本地文件不算 ADDED —— 它们本来就不在期望集合的口径里
     let expected: HashSet<&str> = anchor_hash.files.iter().map(|f| f.name.as_str()).collect();
+    let custom = exclude::load(root)?;
+    let ignores: Vec<String> = exclude::DEFAULT_IGNORES
+        .iter()
+        .map(|s| s.to_string())
+        .chain(custom.iter().cloned())
+        .collect();
     let actual = walk::walk(root, &index.excluded)?;
     let mut added_rows: Vec<Row> = Vec::new();
     for entry in &actual {
-        if !expected.contains(entry.name.as_str()) {
+        if !expected.contains(entry.name.as_str())
+            && !exclude::is_excluded(&entry.name, &ignores)
+        {
             added_rows.push(Row::with_detail(
                 report::ADDED,
                 &entry.name,
