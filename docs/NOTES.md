@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09T18:40:00+08:00
-updated: 2026-12-09T19:05:00+08:00
+updated: 2026-12-10T11:32:00+08:00
 ---
 
 # NOTES
@@ -36,7 +36,7 @@ updated: 2026-12-09T19:05:00+08:00
 - ModelScope 上游清单 167 个条目中无此二文件 (0 命中), 现行官方 SDK 源码也搜不到这两个名字
 - `.mv` 是纯文本, 形如 `Revision:master,CreatedAt:1770121019`, 记录下载分支与时间; `.msc` 是二进制 pickle, 含 `Path → 文件名` 结构的下载清单
 - 推断: 老版本 modelscope SDK 或某个基于它的下载器写的, 名字无官方定义
-- 模型推理不读这两个文件; 留着它们会永远挂成 `verify` 的 `ADDED` 行, 自 cc790ab 起还把整体结果拖成 `WARNING` 退出码 1, 处理方式是排除规则或删掉
+- 模型推理不读这两个文件; 34ecfe6 起二者已在内置排除清单里, `verify` 不再把它们报成 `ADDED`, 无需删除
 
 坑: 把它们当成模型本体文件写进基准, 换一台机器就没有这两个文件, verify 会报 `MISSING`
 
@@ -60,6 +60,22 @@ updated: 2026-12-09T19:05:00+08:00
 处理路径二选一: `--revision` 钉住旧快照, 或删除 `official_hash.json` 从头开始
 
 坑: 上游只改了 README 这类小文件也会导致续跑被拒 (它的 sha256 变了), 这不是工具故障, 是快照身份机制按设计工作; 别去改代码绕过它, 用上面两条路径
+
+## 排除功能 (34ecfe6)
+
+两级清单叠加, 作用点各不相同:
+
+- 内置清单 (7 项): `.msc`, `.mv`, `.DS_Store`, `Thumbs.db`, `.Spotlight-V100`, `desktop.ini`, `__MACOSX` — 只兜 `verify` 的 ADDED 过滤, 上游清单本来就不含这些下载工具落盘文件, `check` 侧无需再滤
+- 自定义清单 `<模型根>/.iCheck/exclude`: 每行一个模式, `#` 注释, 空行与首尾空白忽略, 尾 `/` 剥除; 不含 `/` 的模式命中任意层级单组件 (目录命中即整棵子树), 含 `/` 从根起逐组件对齐, `*` `?` 不跨 `/`, 不支持 `**` 与取反
+- `check`: 建基线前按自定义清单剔除上游条目 (WARN 数量, 不计 missing), 清单原样记入 `official_hash.json` 的 `excludes`
+- `verify`: 每次现读 `.iCheck/exclude` + 内置清单过滤本地多余文件, 命中的不报 `ADDED`
+- `generate`: 不读排除清单 — 上游被剔除的条目本就不在基线, 本地若还有该文件照常锚定, 计无官方背书
+
+坑与语义:
+
+- 清单变更守卫: `check` 重跑时当前文件与记录 `excludes` 不符且无 `-f` → fetch 前拒绝 (不触网); 出路是恢复清单 / `-f` 用新清单重建 / 删记录; `.msc/.mv` 条目的处理方式从 "删掉或加排除" 变成 "写进 `.iCheck/exclude` 即可", verify 不再拖 WARNING
+- 别把 `.iCheck/exclude` 与 `anchor_index.excluded` 混为一谈: 后者是 generate 建锚时的本地遍历跳过集 (`.iCheck`, `.git` 等, 定死在锚点里), 前者是可随走随改的口径清单
+- `verify` 现读而 `check` 记快照: 改 `.iCheck/exclude` 后 `verify` 立即生效, `check` 必须先过守卫
 
 ## 已完成校验的重跑守卫
 

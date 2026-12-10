@@ -1,6 +1,6 @@
 ---
 created: 2026-09-26T15:55:00+08:00
-updated: 2026-09-29T10:04:00+08:00
+updated: 2026-12-10T11:32:00+08:00
 ---
 
 # official_hash
@@ -20,6 +20,10 @@ updated: 2026-09-29T10:04:00+08:00
         "model_id": "deepseek-ai/DeepSeek-V4.1-Flash",
         "url": "https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash"
     },
+    "excludes": [
+        "logs",
+        "*.tmp"
+    ],
     "files": [
         {
             "name": "model.safetensors.index.json",
@@ -38,6 +42,14 @@ updated: 2026-09-29T10:04:00+08:00
     ]
 }
 ```
+
+## excludes
+
+字符串数组, 建立本条基线时生效的**自定义**排除模式 (`.iCheck/exclude` 的原样内容), 不含内置清单; 与 `files[].check` 一样, 本字段是**本工具写入的本地状态**, 不是上游数据
+
+- 用途只有一个: 一致性检查, `check` 重跑时拿它与当前 `.iCheck/exclude` 比对, 不一致且未加 `-f` 时在 fetch 前拒绝
+- 旧记录缺该字段时按空数组处理 (`#[serde(default)]`)
+- 模式语义与生效范围见 [cli](../cli.md) 排除清单
 
 ## files
 

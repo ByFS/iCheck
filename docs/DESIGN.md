@@ -1,6 +1,6 @@
 ---
 created: 2026-09-24T10:54:00+08:00
-updated: 2026-12-09T19:05:00+08:00
+updated: 2026-12-10T11:32:00+08:00
 ---
 
 ## 术语
@@ -91,12 +91,14 @@ Verify Anchor Points   Verify Anchor Points
 
 `check` 需要联网: 通过官方渠道获取上游清单, 与本地文件比对建立基准
 
-它只遍历上游清单, 不遍历本地目录, 因此不需要排除规则; 本地多出来的文件
-不属于它的职责(`verify` 才会报 `ADDED`)
+它只遍历上游清单, 不遍历本地目录; 建基线前按 `.iCheck/exclude` 过滤清单条目, 本地多出来的文件
+不属于它的职责(`verify` 才会报 `ADDED`, 且 ADDED 同样先过排除清单)
 
 产出 `.iCheck/official/official_hash.json`
 
-1. 请求上游文件清单, 清洗后写入 `official_hash.json`, 每个条目的 `files[].check` 初始为 `pending`
+1. 请求上游文件清单, 按 `.iCheck/exclude` 剔除命中条目 (数量单独 WARN, 被剔除者不进基线也不计
+   `missing`), 清洗后写入 `official_hash.json`, 每个条目的 `files[].check` 初始为 `pending`,
+   所用清单记入记录的 `excludes` 字段
 2. 逐文件判定: 文件缺失记 `missing`; 读不了或不是普通文件记 `unreadable`; 大小不符记 `fail`,
    不再算哈希; 大小一致才计算本地 SHA-256, 与上游一致记 `pass`, 不符记 `fail`(内容哈希不符)
 3. 每条判定结果确定后立即把整个 `official_hash.json` 原子重写, 中断后最多重算在途的文件
@@ -111,21 +113,29 @@ Verify Anchor Points   Verify Anchor Points
                         ▼
                读旧 official_hash.json
                         │
-           ┌────────────┴────────────┐
-           ▼                         ▼
-     已跑完且无 -f                需要跑: 首次,
-      ERROR 退出 3: 提示          中断续跑, 或加 -f
-      -f 强制重验, 或删除                │
-      official_hash.json               ▼
-                           抓取上游文件清单 (联网)
-                                    │
-                        ┌───────────┴───────────┐
-                        ▼                       ▼
-                     抓取失败                  抓取成功
-                   ERROR 退出 3       ┌───────────────────┐
-                                     │ 没给哈希的文件: 警告, │
-                                     │ 排除在基准之外       │
-                                     └───────────────────┘
+                        ▼
+              fetch 前守卫 (两条, 任一命中
+              ERROR 退出 3, 不触网):
+              1. excludes 与当前 .iCheck/exclude
+                 不符且无 -f → 恢复清单, -f 重建,
+                 或删除记录
+              2. 已跑完且无 -f → 提示 -f 强制重验
+                 或删除记录
+                        │
+                        ▼
+               抓取上游文件清单 (联网)
+                        │
+            ┌───────────┴───────────┐
+            ▼                       ▼
+         抓取失败                  抓取成功
+       ERROR 退出 3     ┌───────────────────┐
+                        │ 没给哈希的文件: 警告, │
+                        │ 排除在基准之外       │
+                        ├───────────────────┤
+                        │ 命中 exclude 清单:  │
+                        │ WARN 剔除, 不进基线, │
+                        │ 不计 missing        │
+                        └───────────────────┘
                                                │
                                                ▼
                             ┌──────────────────┴─────────┐
@@ -145,7 +155,7 @@ Verify Anchor Points   Verify Anchor Points
                     │                                     │
                     └───────────────────┬─────────────────┘
                                                ▼
-                                        建任务清单: 遍历上游清单
+                                        建任务清单: 遍历过滤后的清单
                                                │
                                                ▼
                                    并发执行单文件判定 (见下), 窗口限流
@@ -235,7 +245,9 @@ Verify Anchor Points   Verify Anchor Points
    - `MISSING` 索引有记录但磁盘无文件
    - `FAIL` 大小不匹配
    - `UNREADABLE` 存在但读不了(权限 / 不是普通文件)
-   - `ADDED` 磁盘有文件但索引无记录: 与 `MISSING` 同级, 摘要单计 `Added: N`, 计入 `Result` 判定与退出码 (多余即 `WARNING` + 1), 不进 `Failed`
+   - `ADDED` 磁盘有文件但索引无记录: 判定前先过两层排除 (内置清单 + 每次现读的
+     `.iCheck/exclude`), 命中的不算多余; 剩余与 `MISSING` 同级, 摘要单计 `Added: N`,
+     计入 `Result` 判定与退出码 (多余即 `WARNING` + 1), 不进 `Failed`
 4. 只对集合级对比通过的文件计算 BLAKE3
 5. 与 `anchor_hash.json` 的基准值比对
 6. 分开输出 "集合级差异" 和 "内容不符" 的结果与汇总

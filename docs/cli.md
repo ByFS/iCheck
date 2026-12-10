@@ -48,6 +48,49 @@ INFO: Root: /data/models/deepseek-ai/DeepSeek-V4.1-Flash
 
 第二个位置参数不是目录且形如 `author/model` 时按老式显式模型 ID 处理, 只在单目录时有意义, 多目录同时给显式 ID 会直接报用法错误; 既不是目录也不像 ID 的参数同样报错
 
+### 排除清单
+
+排除分两级叠加: 内置默认清单兜住下载工具与操作系统的落盘垃圾, 每模型可再放一个 `.iCheck/exclude` 追加自定义模式; 内置清单共 7 项: `.msc`, `.mv`, `.DS_Store`, `Thumbs.db`, `.Spotlight-V100`, `desktop.ini`, `__MACOSX`
+
+`.iCheck/exclude` 格式: 每行一个模式, `#` 开头是注释, 空行忽略, 行首行尾空白裁剪, 尾部 `/` 剥除 (所以 `logs` 与 `logs/` 等价)
+
+匹配语义 (gitignore 的子集, 不支持 `**` 与取反):
+
+- 模式不含 `/`: 匹配任意层级的单个路径组件, 命中目录组件即排除整棵子树 (`logs` 命中 `logs/x.txt`, 也命中 `a/logs/b.txt`)
+- 模式含 `/`: 从模型根起逐组件对齐 (`sub/logs` 不命中 `a/sub/logs`)
+- `*` 与 `?` 只在单个组件内匹配, 不跨 `/`
+
+三条命令的作用点各不相同:
+
+| 命令 | 作用 |
+| ---- | ---- |
+| `check` | 建基线前按 `.iCheck/exclude` 剔除上游清单命中的条目, 数量单独 WARN; 被剔除的条目不进基线, 也不计 `missing`; 所用清单原样写入记录的 `excludes` 字段 |
+| `verify` | 每次现读 `.iCheck/exclude`, 与内置清单叠加过滤本地多出的文件, 命中的不报 `ADDED` |
+| `generate` | 不读排除清单; 上游被剔除的条目本就不在基线, 若本地仍有该文件, 照常锚定, 计为无官方背书 |
+
+内置清单只兜 `verify` 的 ADDED 过滤这一层: 上游清单本来就不含 `.msc`, `.mv` 这类下载工具落盘文件, 无需在 `check` 侧再滤一遍
+
+注意区分两套"排除": `anchor_index.excluded` 是 `generate` 遍历本地目录时的跳过集 (`.iCheck`, `.git` 等, 建锚点时定死); `.iCheck/exclude` 是上面这套可随走随改的口径清单
+
+清单变更守卫: `check` 重跑时, 当前 `.iCheck/exclude` 与记录里 `excludes` 不一致且未加 `-f` 会在 fetch 前直接拒绝 (不触网) — 基线口径变了, 旧判定续下去没有意义; 三条出路:
+
+- 恢复 `.iCheck/exclude` 到建基线时的内容
+- 加 `-f` / `--force` 用新清单从零重建基线 (新清单天然适用, 守卫不挡)
+- 删除 `official_hash.json` 重新开始
+
+```bash
+./icheck check /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+ERROR: unexpected upstream response: the exclude list changed since /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/official/official_hash.json was built; restore .iCheck/exclude, re-run with -f/--force, or delete the record
+```
+
+命中排除时的 WARN 长这样 (模拟数据):
+
+```bash
+./icheck check -f /data/models/deepseek-ai/DeepSeek-V4.1-Flash
+INFO: Upstream manifest: 89 files
+WARN: 2 files are excluded by the exclude list, they are not in the baseline
+```
+
 ### 输出约定
 
 **报告走 stdout, 日志走 stderr**
@@ -204,6 +247,7 @@ WARN: 37 files have no content hash on the platform, they are not covered
 - 每条判定结果确定后立即写回 `official_hash.json` 的 `files[].check` 并把整个文件原子重写刷盘, 中断后重跑会跳过已经通过的
 - 续跑只发生在"上次没跑完"(存在 `pending` 条目)且未加 `-f` 时; 上次已跑完则先提示退出, 加 `-f` / `--force` 才全量重验
 - 上游快照变了(条目数不同, 或某个文件的 sha256 变了)会拒绝续跑, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始
+- `.iCheck/exclude` 与建基线时记下的 `excludes` 不一致同样拒绝, 且发生在 fetch 之前不触网; 出路见 [排除清单](#排除清单)
 
 ```bash
 INFO: Checking model
