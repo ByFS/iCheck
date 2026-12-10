@@ -16,18 +16,42 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// 校验不通过(退出码 1 / 2)是"干完了活", 不是错误
 static DEBUG_ON: AtomicBool = AtomicBool::new(false);
 
+/// 批量/管道模式默认关掉普通 INFO, 只留关键行
+///
+/// --info 显式恢复, --debug 隐含打开; 单命令单模型不受影响
+static INFO_OFF: AtomicBool = AtomicBool::new(false);
+
+/// --info / --debug 显式要求过全量 INFO: 批量模式的精简不再覆盖它
+static INFO_FORCE: AtomicBool = AtomicBool::new(false);
+
 /// 当前进度行的内容, 日志打完立刻重画, 免得进度条被日志擦掉
 static PROGRESS: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn enable_debug() {
     DEBUG_ON.store(true, Ordering::Relaxed);
+    INFO_FORCE.store(true, Ordering::Relaxed);
 }
 
 pub fn debug_on() -> bool {
     DEBUG_ON.load(Ordering::Relaxed)
 }
 
+/// 批量模式进入前调用: 默认精简 (--info/--debug 显式要求过时不精简)
+pub fn set_info_off(off: bool) {
+    let forced = INFO_FORCE.load(Ordering::Relaxed);
+    INFO_OFF.store(off && !forced, Ordering::Relaxed);
+}
+
+/// --info: 恢复全量 INFO, 单命令与批量都生效
+pub fn set_info_on() {
+    INFO_OFF.store(false, Ordering::Relaxed);
+    INFO_FORCE.store(true, Ordering::Relaxed);
+}
+
 pub fn info(args: fmt::Arguments<'_>) {
+    if INFO_OFF.load(Ordering::Relaxed) {
+        return;
+    }
     emit("INFO", None, args);
 }
 
@@ -54,6 +78,11 @@ pub fn debug(args: fmt::Arguments<'_>) {
 /// 空行分隔日志块, 同样走 stderr, stdout 只留报告
 pub fn blank() {
     write_line("");
+}
+
+/// 直接写一行 stderr, 不过级别过滤: 分隔线/总表这类结构行用
+pub fn raw_line(text: &str) {
+    write_line(text);
 }
 
 fn emit(level: &str, stamp: Option<String>, args: fmt::Arguments<'_>) {

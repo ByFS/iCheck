@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// 结果块最多列这么多行, 超过则只列调用方筛出来的那些
 pub const LIST_LIMIT: usize = 200;
 
@@ -14,7 +16,18 @@ pub const FAIL: &str = "[FAIL]";
 pub const MISSING: &str = "[MISSING]";
 pub const UNREADABLE: &str = "[UNREADABLE]";
 pub const ADDED: &str = "[ADDED]";
+/// 批量/管道模式: stdout 只打非 pass 行与摘要, 单命令单模型全量
+static TERSE: AtomicBool = AtomicBool::new(false);
 
+/// 批量模式进入前调用; 单命令路径不调用, 行为不变
+pub fn set_terse(on: bool) {
+    TERSE.store(on, Ordering::Relaxed);
+}
+
+/// 是否处于精简输出 (批量/管道模式)
+fn terse() -> bool {
+    TERSE.load(Ordering::Relaxed)
+}
 /// 计数带名词: 1 file / 2 files
 ///
 /// 直接写 "{n} files" 会在 n = 1 时打出 "1 files", 而报告是要贴进工单的
@@ -53,21 +66,28 @@ impl Row {
 /// 打印一批结果行, 标签列定宽, 明细按同样的缩进展开
 ///
 /// 返回实际打印的行数, 调用方据此决定要不要补那个分隔空行 ——
-/// 无条件补的话, 一个全通过的目录会打出一份以空行开头的报告
+/// 无条件补的话, 一个全通过的目录会打出一份以空行开头的报告;
+/// 批量/管道模式 (set_terse) 下还省略 [PASS] 行, 全通过的目录不再刷屏
 pub fn print_rows(rows: &[Row]) -> usize {
-    let shown = rows.len().min(LIST_LIMIT);
+    let shown_rows: Vec<&Row> = if terse() {
+        rows.iter().filter(|r| r.tag != PASS).collect()
+    } else {
+        rows.iter().collect()
+    };
+    let total = shown_rows.len();
+    let shown = total.min(LIST_LIMIT);
 
-    for r in &rows[..shown] {
+    for r in &shown_rows[..shown] {
         println!("{tag:<width$} {name}", tag = r.tag, name = r.name, width = TAG_WIDTH);
         for line in &r.detail {
             println!("{:width$}   {line}", "", width = TAG_WIDTH);
         }
     }
-    if shown < rows.len() {
+    if shown < total {
         println!(
             "{:width$} ... {} more not listed",
             "",
-            rows.len() - shown,
+            total - shown,
             width = TAG_WIDTH
         );
         return shown + 1;

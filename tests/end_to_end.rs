@@ -617,14 +617,25 @@ fn multiple_directories_run_the_pipeline_each() {
     let err = stderr(&o);
     let out = stdout(&o);
     assert_eq!(code(&o), 0, "{err}");
-    // 每模型两段: generate 与 verify 各出一个 Result (共 4), 两个模型各跑一遍
+    // 批量模式: 每模型分隔线, PASS 行省略, 摘要仍在
+    assert_eq!(
+        err.lines().filter(|l| l.starts_with("==== Root: ")).count(),
+        2,
+        "{err}"
+    );
     let anchors = err.lines().filter(|l| l.contains("Anchor:")).count();
-    assert_eq!(anchors, 2, "{err}");
+    assert_eq!(anchors, 0, "batch mode hides INFO lines: {err}");
     let results = out
         .lines()
         .filter(|l| l.trim_start().starts_with("Result: PASS"))
         .count();
     assert_eq!(results, 4, "{out}");
+    // PASS 行本身省略, 摘要块仍在
+    assert!(!out.contains("[PASS]"), "batch mode drops pass rows: {out}");
+    // 总表在 stderr: 每模型一行
+    assert!(err.contains("==== Summary ===="), "{err}");
+    assert!(err.contains("generate: pass"), "{err}");
+    assert!(err.contains("verify: pass"), "{err}");
     assert!(anchor_exists(&a) && anchor_exists(&b));
 }
 
@@ -801,4 +812,67 @@ fn help_lists_the_default_ignores_and_the_exclude_file() {
     assert_eq!(code(&o), 0, "{out}");
     assert!(out.contains(".msc"), "{out}");
     assert!(out.contains(".iCheck/exclude"), "{out}");
+}
+
+/// 批量模式: 好模型 pass 行省略, 坏模型 [FAIL] 行仍在, 总表每模型一行
+#[test]
+fn batch_mode_keeps_only_the_failing_rows() {
+    let good = model("terse-good", None);
+    let bad = model("terse-bad", None);
+    for root in [&good, &bad] {
+        assert_eq!(code(&run(&["generate", root_of(root)])), 0);
+    }
+    // 坏模型: 同长改一个字节 -> verify FAIL
+    let mut data = std::fs::read(bad.join("a.bin")).unwrap();
+    data[100] ^= 0xFF;
+    std::fs::write(bad.join("a.bin"), &data).unwrap();
+
+    let o = run(&["-v", root_of(&good), root_of(&bad)]);
+    let out = stdout(&o);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 2, "{out}");
+    // 好模型的 pass 行省略, 坏模型的 fail 行在
+    assert!(!out.contains("[PASS]"), "{out}");
+    assert!(has_row(&out, "[FAIL]", "a.bin"), "{out}");
+    // 分隔线与总表
+    assert_eq!(
+        err.lines().filter(|l| l.starts_with("==== Root: ")).count(),
+        2,
+        "{err}"
+    );
+    assert!(err.contains("==== Summary ===="), "{err}");
+    assert!(err.contains("verify: fail(2)"), "{err}");
+}
+
+/// --info 恢复批量模式下的全量 INFO 行
+#[test]
+fn info_flag_restores_the_info_lines_in_batch_mode() {
+    let a = model("info-a", None);
+    let b = model("info-b", None);
+    for root in [&a, &b] {
+        assert_eq!(code(&run(&["generate", root_of(root)])), 0);
+    }
+
+    let o = run(&["--info", "-v", root_of(&a), root_of(&b)]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    // INFO 恢复: Anchor 行 (verify 的 INFO) 可见
+    assert!(err.contains("INFO: Anchor:"), "{err}");
+}
+
+/// 单命令单模型: 输出一行不改, [PASS] 行与 INFO 都在
+#[test]
+fn single_command_output_stays_full() {
+    let root = model("single-full", None);
+    assert_eq!(code(&run(&["generate", root_of(&root)])), 0);
+
+    let v = run(&["verify", root_of(&root)]);
+    let out = stdout(&v);
+    let err = stderr(&v);
+    assert_eq!(code(&v), 0, "{out}");
+    // PASS 行全量, INFO 也在, 无分隔线无总表
+    assert!(out.contains("[PASS]"), "{out}");
+    assert!(err.contains("INFO: Anchor:"), "{err}");
+    assert!(!err.contains("==== Root: "), "{err}");
+    assert!(!err.contains("==== Summary ===="), "{err}");
 }

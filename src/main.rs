@@ -46,6 +46,11 @@ fn main() -> ExitCode {
         );
     }
 
+    // --info 恢复全量 INFO: 批量/管道模式默认精简, 单命令不受影响
+    if let Some(pos) = args.iter().position(|a| a == "--info") {
+        args.remove(pos);
+        log::set_info_on();
+    }
     // 问用法的人经常把 -h 写在命令后面, 所以 -h/--help 与 -V/--version 也当全局开关接住
     // -v 已经给了 verify 短标志, 版本只剩 -V 与长标志 --version
     if args.iter().any(|a| a == "-h" || a == "--help") {
@@ -96,8 +101,17 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
             if r.roots.len() > 1 && r.model_id.is_some() {
                 return Err(Error::Usage(too_many_args(&positional)));
             }
+            // 多模型 = 批量: 精简输出 + 分隔线 + 总表; 单模型保持现状
+            let batch = r.roots.len() > 1;
+            let mut b = BatchRun::new();
+            if batch {
+                b.enter();
+            }
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
+                if batch {
+                    b.header(root);
+                }
                 let code = match run_check_one(
                     root,
                     r.model_id.as_deref(),
@@ -113,15 +127,29 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                         ExitCode::from(3)
                     }
                 };
+                if batch {
+                    b.record(root, vec![step_label("check", code)], code);
+                }
                 worst = worst_of(worst, code);
+            }
+            if batch {
+                b.summary();
             }
             Ok(worst)
         }
         "generate" => {
             let (positional, force) = path_and_flags(&args[1..], "generate", true)?;
             let r = cli::classify_positionals(&positional)?;
+            let batch = r.roots.len() > 1;
+            let mut b = BatchRun::new();
+            if batch {
+                b.enter();
+            }
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
+                if batch {
+                    b.header(root);
+                }
                 let code = match run_generate_one(root, force) {
                     Ok(code) => code,
                     // 单模型的硬错误: 打印后按退出码 3 计, 不拖死其他模型
@@ -130,15 +158,29 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                         ExitCode::from(3)
                     }
                 };
+                if batch {
+                    b.record(root, vec![step_label("generate", code)], code);
+                }
                 worst = worst_of(worst, code);
+            }
+            if batch {
+                b.summary();
             }
             Ok(worst)
         }
         "verify" => {
             let (positional, _) = path_and_flags(&args[1..], "verify", false)?;
             let r = cli::classify_positionals(&positional)?;
+            let batch = r.roots.len() > 1;
+            let mut b = BatchRun::new();
+            if batch {
+                b.enter();
+            }
             let mut worst = ExitCode::SUCCESS;
             for root in &r.roots {
+                if batch {
+                    b.header(root);
+                }
                 let code = match run_verify_one(root) {
                     Ok(code) => code,
                     // 单模型的硬错误 (无锚点 / 记录损坏): 打印后按退出码 3 计,
@@ -148,7 +190,13 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                         ExitCode::from(3)
                     }
                 };
+                if batch {
+                    b.record(root, vec![step_label("verify", code)], code);
+                }
                 worst = worst_of(worst, code);
+            }
+            if batch {
+                b.summary();
             }
             Ok(worst)
         }
@@ -164,7 +212,62 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
     }
 }
 
-/// 单模型的 check: 显式 ID > 记录 > 路径推导 都在 resolve_check 里
+/// 批量/管道模式: 一次跑多于一步, 或不止一个模型
+///
+/// 精简输出 (省 pass 行, 关普通 INFO), 每模型打分隔线, 全部跑完打总表;
+/// 单命令单模型不进这里, 输出一行不改
+struct BatchRun {
+    /// 总表行: (模型路径, 各步结果, 该模型退出码)
+    rows: Vec<(String, Vec<String>, ExitCode)>,
+}
+
+impl BatchRun {
+    fn new() -> Self {
+        BatchRun { rows: Vec::new() }
+    }
+
+    /// 进入批量模式: 打开精简输出
+    fn enter(&self) {
+        report::set_terse(true);
+        log::set_info_off(true);
+    }
+
+    /// 每个模型开始: 分隔线 (始终可见, 不过 INFO 过滤)
+    fn header(&self, root: &std::path::Path) {
+        log::raw_line(&format!("==== Root: {} ====", root.display()));
+    }
+
+    fn record(&mut self, root: &std::path::Path, steps: Vec<String>, code: ExitCode) {
+        self.rows
+            .push((root.display().to_string(), steps, code));
+    }
+
+    /// 全部跑完: stderr 打总表, 每模型一行
+    fn summary(&self) {
+        if self.rows.is_empty() {
+            return;
+        }
+        log::raw_line("");
+        log::raw_line("==== Summary ====");
+        for (root, steps, code) in &self.rows {
+            let joined = if steps.is_empty() {
+                "-".to_string()
+            } else {
+                steps.join(" | ")
+            };
+            log::raw_line(&format!("{root}: {joined} | exit {}", rank_of(*code)));
+        }
+    }
+}
+
+/// 一步的结果文案, 给总表用
+fn step_label(step: &str, code: ExitCode) -> String {
+    match rank_of(code) {
+        0 => format!("{step}: pass"),
+        3 => format!("{step}: error"),
+        n => format!("{step}: fail({n})"),
+    }
+}
 fn run_check_one(
     root: &std::path::Path,
     model_given: Option<&str>,
@@ -262,18 +365,38 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
         (r.roots, None)
     };
 
+    // 批量 = 多步或多模型: 精简输出 + 分隔线 + 总表; 单步单模型保持现状
+    let steps = [plan.check, plan.generate, plan.verify]
+        .iter()
+        .filter(|b| **b)
+        .count();
+    let batch = steps > 1 || roots.len() > 1;
+    let mut b = BatchRun::new();
+    if batch {
+        b.enter();
+    }
+
     // 每个根独立跑完自己的管道; 单模型内短路, 模型间互不影响, 退出码取最差
     let mut worst = ExitCode::SUCCESS;
     for root in &roots {
-        let code = match run_pipeline_one(root, &plan, model_id.as_deref()) {
-            Ok(code) => code,
+        if batch {
+            b.header(root);
+        }
+        let (code, labels) = match run_pipeline_one(root, &plan, model_id.as_deref()) {
+            Ok((code, labels)) => (code, labels),
             // 单模型的硬错误: 打印后按退出码 3 计, 不拖死其他模型
             Err(e) => {
                 crate::error!("{e}");
-                ExitCode::from(3)
+                (ExitCode::from(3), Vec::new())
             }
         };
+        if batch {
+            b.record(root, labels, code);
+        }
         worst = worst_of(worst, code);
+    }
+    if batch {
+        b.summary();
     }
     Ok(worst)
 }
@@ -283,35 +406,42 @@ fn run_pipeline_one(
     root: &std::path::Path,
     plan: &FlagPlan,
     model_id: Option<&str>,
-) -> Result<ExitCode> {
+) -> Result<(ExitCode, Vec<String>)> {
+    let mut labels: Vec<String> = Vec::new();
+
     if plan.check {
         // check 步: --source/--revision 与显式 ID 从 rest 里再解一次,
         // 传给本模型的 check (多模型时只有路径属于各自的模型)
         let (_, revision, source, force) = check_args(&plan.rest)?;
         let code = run_check_one(root, model_id, revision.as_deref(), source, force)?;
+        labels.push(step_label("check", code));
         if code != ExitCode::SUCCESS {
-            return Ok(code);
+            return Ok((code, labels));
         }
         // generate 顺路: 复用 root 与 force; verify 收尾
         if plan.generate {
             let code = run_generate_one(root, force)?;
+            labels.push(step_label("generate", code));
             if code != ExitCode::SUCCESS {
-                return Ok(code);
+                return Ok((code, labels));
             }
         }
     } else if plan.generate {
         let force = plan_force(&plan.rest);
         let code = run_generate_one(root, force)?;
+        labels.push(step_label("generate", code));
         if code != ExitCode::SUCCESS {
-            return Ok(code);
+            return Ok((code, labels));
         }
     }
 
     if plan.verify {
-        return run_verify_one(root);
+        let code = run_verify_one(root)?;
+        labels.push(step_label("verify", code));
+        return Ok((code, labels));
     }
 
-    Ok(ExitCode::SUCCESS)
+    Ok((ExitCode::SUCCESS, labels))
 }
 
 /// 拆好的参数里有没有 -f
@@ -588,6 +718,7 @@ fn print_help() {
     println!("  -h, --help      show this help");
     println!("  -V, --version   show the version");
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
+    println!("  --info          show all INFO lines (batch and pipeline modes trim them by default)");
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
