@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::anchor;
 use crate::error::{Error, Result};
 use crate::exclude;
 use crate::gate::{self, Gate, Governor};
@@ -75,6 +76,7 @@ pub fn run(
     revision: Option<&str>,
     force: bool,
 ) -> Result<Outcome> {
+    anchor::ensure_state_dirs(root)?;
     let state_path = official::path_in(root);
     let started = Instant::now();
 

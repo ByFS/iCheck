@@ -34,6 +34,7 @@ pub const EXCLUDE_FILE: &str = ".iCheck/exclude";
 ///
 /// `#` 开头是注释, 空行忽略, 行尾空白裁剪; 文件不存在返回空列表
 pub fn load(root: &Path) -> Result<Vec<String>> {
+    crate::anchor::ensure_state_dirs(root)?;
     let path = root.join(EXCLUDE_FILE);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
