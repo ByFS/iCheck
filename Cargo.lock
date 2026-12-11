@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "icheck"
-version = "0.6.1"
+version = "0.6.1-alpha.1"
 dependencies = [
  "blake3",
  "chrono",
