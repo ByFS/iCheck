@@ -97,26 +97,29 @@ pub fn run(
     // 自定义排除清单: 与上次建基线用的必须一致, 否则基线口径变了, 续跑没有意义
     // 放在 fetch 之前, 被拒绝时不触网; -f 从零重建基线, 新清单天然适用, 不挡
     let excludes = exclude::load(root)?;
-    if let Some(p) = &prev {
-        if p.excludes != excludes && !force {
-            return Err(Error::Upstream(format!(
-                "the exclude list changed since {} was built; \
-                 restore .iCheck/exclude, re-run with -f/--force, or delete the record",
-                state_path.display()
-            )));
-        }
+    if let Some(p) = &prev
+        && p.excludes != excludes
+        && !force
+    {
+        return Err(Error::Upstream(format!(
+            "the exclude list changed since {} was built; \
+             restore .iCheck/exclude, re-run with -f/--force, or delete the record",
+            state_path.display()
+        )));
     }
 
     // 上次已跑完时不再静默全量重验: 先提示退出, -f/--force 才真正重来,
     // 否则一次误跑就是整个模型的重读重算
-    if let Some(p) = &prev {
-        if p.is_complete() && !force {
-            return Err(Error::Usage(format!(
-                "the previous check completed; re-running would re-hash every file, \
-                 pass -f/--force to force it (with --revision to pin an older snapshot), \
-                 or delete official_hash.json and start over"
-            )));
-        }
+    if let Some(p) = &prev
+        && p.is_complete()
+        && !force
+    {
+        return Err(Error::Usage(
+            "the previous check completed; re-running would re-hash every file, \
+             pass -f/--force to force it (with --revision to pin an older snapshot), \
+             or delete official_hash.json and start over"
+                .to_string(),
+        ));
     }
 
     crate::info!("Fetching upstream manifest");
