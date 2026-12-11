@@ -1,10 +1,8 @@
 use serde::Deserialize;
 
 use super::http;
-use super::{Entry, Manifest};
+use super::{resolved_base, Entry, Manifest, Platform};
 use crate::error::{Error, Result};
-
-const ENDPOINT: &str = "https://www.modelscope.cn/api/v1/models";
 
 #[derive(Deserialize)]
 struct Resp {
@@ -43,7 +41,8 @@ struct FileItem {
 /// 只需要一个请求: 同一个响应里既有文件清单, 也有仓库 HEAD 信息
 /// 本工具不用 HEAD(不落 revision), 所以不需要做短 SHA 还原
 pub fn fetch(model_id: &str, revision: Option<&str>) -> Result<Manifest> {
-    let url = format!("{ENDPOINT}/{model_id}/repo/files");
+    let base = resolved_base(Platform::ModelScope)?;
+    let url = format!("{base}/api/v1/models/{model_id}/repo/files");
     let rev = revision.unwrap_or("master");
     crate::debug!("GET {url} (Revision={rev}, Recursive=true)");
 

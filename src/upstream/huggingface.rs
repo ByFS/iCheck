@@ -1,10 +1,8 @@
 use serde::Deserialize;
 
 use super::http;
-use super::{Entry, Manifest};
+use super::{resolved_base, Entry, Manifest, Platform};
 use crate::error::{Error, Result};
-
-const ENDPOINT: &str = "https://huggingface.co/api/models";
 
 #[derive(Deserialize)]
 struct Repo {
@@ -30,7 +28,8 @@ struct Lfs {
 /// `?blobs=true` 才会带上每个文件的大小与 LFS 信息; 这个接口返回的就是文件清单,
 /// 不像 tree 接口还要自己滤掉目录(实测同一个仓库 tree 给 96 条, 其中 7 条是目录)
 pub fn fetch(model_id: &str, revision: Option<&str>) -> Result<Manifest> {
-    let url = format!("{ENDPOINT}/{model_id}");
+    let base = resolved_base(Platform::HuggingFace)?;
+    let url = format!("{base}/api/models/{model_id}");
     let mut query = vec![("blobs", "true")];
     if let Some(rev) = revision {
         query.push(("revision", rev));

@@ -17,7 +17,7 @@ chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-ureq = "2"
+ureq = { version = "2", features = ["proxy-from-env", "socks-proxy"] }
 
 [profile.release]
 # 热循环只有读与哈希两件事, 让它跨 crate 内联; 代价只是构建慢一点
