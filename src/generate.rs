@@ -34,10 +34,11 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
     // 锚点已存在时不再静默重生成: 先提示退出, -f/--force 才真正重来,
     // 否则一次误跑就是整个模型的重读重算, 旧锚点也会被覆盖
     if anchor::index_path(root).exists() && !force {
-        return Err(Error::Usage(format!(
+        return Err(Error::Usage(
             "an anchor already exists for this model; re-generating re-hashes every file, \
              pass -f/--force to force it (or delete the anchor files first)"
-        )));
+                .to_string(),
+        ));
     }
 
     // 前置: 官方校验必须全部通过, 否则拒绝建立锚点

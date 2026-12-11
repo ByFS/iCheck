@@ -363,7 +363,7 @@ mod tests {
         assert!(plan.check && plan.generate && plan.verify);
         // rest 原样含全部参数, check 步自己消化它们
         assert_eq!(plan.rest, ["/m", "demo/tiny", "--source", "ms", "-f"]);
-        assert_eq!(crate::split_force(&plan), true);
+        assert!(crate::split_force(&plan));
     }
 
     /// 组合标志: -cg 时模型 ID 与 --revision 归 check, generate 只继承 force
@@ -376,7 +376,7 @@ mod tests {
         let plan = crate::parse_flags(&args).unwrap();
         assert!(plan.check && plan.generate && !plan.verify);
         assert_eq!(plan.rest, ["/m", "demo/tiny", "--revision", "v1"]);
-        assert_eq!(crate::split_force(&plan), false);
+        assert!(!crate::split_force(&plan));
     }
 
     /// 组合标志: 无 check 时 -f 只到 generate
@@ -386,7 +386,7 @@ mod tests {
         let plan = crate::parse_flags(&args).unwrap();
         assert!(!plan.check && plan.generate && plan.verify);
         assert_eq!(plan.rest, ["/m", "-f"]);
-        assert_eq!(crate::split_force(&plan), true);
+        assert!(crate::split_force(&plan));
     }
 
     /// 只写 -v: rest 按 verify 语义走, 单元层只验证解析不炸, 拒收 -f 在 e2e 钉
