@@ -712,7 +712,9 @@ fn path_and_flags(
 ///
 /// 来源改成选项而不是位置参数: 路径与模型 ID 都能省掉之后, "第一个位置参数到底是
 /// 路径还是来源"就说不清了
-fn check_args(args: &[String]) -> Result<(Vec<String>, Option<String>, Option<Platform>, bool)> {
+type CheckArgs = (Vec<String>, Option<String>, Option<Platform>, bool);
+
+fn check_args(args: &[String]) -> Result<CheckArgs> {
     let mut positional = Vec::new();
     let mut revision = None;
     let mut source = None;
