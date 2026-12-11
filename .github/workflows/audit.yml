@@ -1,6 +1,8 @@
 name: Audit
 
-# 依赖漏洞扫描: 定时跑 + 主干变化 + PR 预览
+# 依赖漏洞扫描: 定时跑 + 主干变化 + PR 预览。
+# 直接用 cargo audit 而不是 audit-check: 后者需要 checks:write 才能发布
+# check-run, 权限不足时会自己报红, 掩盖真正的漏洞报告。
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -18,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit
+        run: cargo audit
