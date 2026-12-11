@@ -44,7 +44,8 @@ updated: 2026-12-11T11:00:00+08:00
 
 - `Cargo.toml` 的 `version` 是静态字段, 功能提交从不自动改它; bump 是发布动作, 未 tag 未 push 前同一开发版本号可持续累积
 - tag 规范 (全局 AGENTS.md): 正式版 `vMAJOR.MINOR.PATCH`, 开发阶段 `v0.x.x`, 预发布加后缀 (如 `v0.1.0-rc.1`)
-- `.github/workflows/release.yml` 的 verify job 校验 tag 版本 == `Cargo.toml` 版本, 不一致直接失败
+- **预发布阶段规则**: 未到生产发布前, 版本必须带后缀 (`-alpha.N` / `-beta.N` / `-rc.N`), 不允许裸版本号; 生产发布才去掉后缀
+- `.github/workflows/release.yml` 的 verify job 校验 tag 版本 == `Cargo.toml` 版本, 不一致直接失败; 触发模式 `v*`, 带 `-` 的 tag 自动标记为 GitHub prerelease (不占 latest)
 - 例: `-cgv` 组合标志 (acb6856) 落在 0.2.0 bump (3f75dde) 之前, 所以 0.2.0 已包含它, bump 之后没有新代码提交就不再动版本号
 
 坑: "改了功能为什么二进制还叫旧版本" — 因为没发版, 功能提交与版本 bump 解耦
