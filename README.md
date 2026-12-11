@@ -1,9 +1,12 @@
 ---
 created: 2026-09-25T00:43:00+08:00
-updated: 2026-12-11T10:40:00+08:00
+updated: 2026-12-11T12:30:00+08:00
 ---
 
 # iCheck
+
+[![CI](https://github.com/ByFS/iCheck/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ByFS/iCheck/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ByFS/iCheck?include_prereleases&label=release)](https://github.com/ByFS/iCheck/releases)
 
 iCheck 是一个 AI 模型完整性校验工具, 利用官方哈希建立可信基准并通过可信锚点实现快速验证
 
