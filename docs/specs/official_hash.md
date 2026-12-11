@@ -14,7 +14,7 @@ updated: 2026-12-10T11:32:00+08:00
 ```json
 {
     "tool": "icheck 0.1.0",
-    "fetched_at": "2026-09-25T01:20:00+08:00",
+    "fetched_at": "2026-09-24T17:20:00Z",
     "source": {
         "platform": "modelscope",
         "model_id": "deepseek-ai/DeepSeek-V4.1-Flash",

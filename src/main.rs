@@ -25,9 +25,12 @@ use upstream::Platform;
 pub const TOOL: &str = concat!("icheck ", env!("CARGO_PKG_VERSION"));
 
 pub fn now_rfc3339() -> String {
-    chrono::Local::now()
-        .format("%Y-%m-%dT%H:%M:%S%:z")
-        .to_string()
+    // 统一用 UTC 秒精度: 记录是给溯源用的, 环境时区与纳秒噪声都不该进内容
+    const FORMAT: &[time::format_description::FormatItem<'_>] =
+        time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
+    time::OffsetDateTime::now_utc()
+        .format(FORMAT)
+        .expect("fixed-format timestamp formatting cannot fail")
 }
 
 fn main() -> ExitCode {
