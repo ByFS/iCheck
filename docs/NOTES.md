@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09T18:40:00+08:00
-updated: 2026-12-11T10:40:00+08:00
+updated: 2026-12-11T11:00:00+08:00
 ---
 
 # NOTES
@@ -76,6 +76,14 @@ updated: 2026-12-11T10:40:00+08:00
 - 清单变更守卫: `check` 重跑时当前文件与记录 `excludes` 不符且无 `-f` → fetch 前拒绝 (不触网); 出路是恢复清单 / `-f` 用新清单重建 / 删记录; `.msc/.mv` 条目的处理方式从 "删掉或加排除" 变成 "写进 `.iCheck/exclude` 即可", verify 不再拖 WARNING
 - 别把 `.iCheck/exclude` 与 `anchor_index.excluded` 混为一谈: 后者是 generate 建锚时的本地遍历跳过集 (`.iCheck`, `.git` 等, 定死在锚点里), 前者是可随走随改的口径清单
 - `verify` 现读而 `check` 记快照: 改 `.iCheck/exclude` 后 `verify` 立即生效, `check` 必须先过守卫
+
+## 代理与端点覆盖 (73ed5a5)
+
+- `check` 的上游 HTTP 走 ureq proxy-from-env, 读取顺序 `ALL_PROXY > all_proxy > HTTPS_PROXY > https_proxy > HTTP_PROXY > http_proxy`, 取第一个能解析的
+- 代理 scheme 实测: `http://`, `socks5://` / `socks://`, `socks4://`, `socks4a://` 可用; **`https://` 不可用** — ureq 2.12.1 的 `Proxy::new` 不识别该 scheme, 变量被静默跳过, 请求走直连 (任务书里写的 http/https/socks5 与实测不符, 以代码为准)
+- `NO_PROXY` / `no_proxy` 不被 ureq proxy-from-env 读取, 想豁免内网主机只能靠不设代理变量
+- 端点覆盖 `HF_ENDPOINT` / `MODELSCOPE_ENDPOINT`: 只收 http(s) 完整地址, 尾 `/` 剥除, 空值/空白当未设置, 非法值报 Usage 带变量名与取值; 非默认端点 fetch 时打 `INFO: Endpoint: <base>`
+- 覆盖也写进 `official_hash.json` 的 `source.url` (溯源可见镜像地址)
 
 ## 输出分级与批量精简 (8ce4174, 状态行由 a1080d6 统一)
 

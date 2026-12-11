@@ -487,6 +487,31 @@ Result: FAIL
 | ---------------- | ------------------------------------------------ |
 | `ICHECK_WORKERS` | 硬指定并发线程上限, 默认按实测吞吐在运行中自适应 |
 
+**代理**
+
+`check` 取上游清单时的 HTTP 请求走 ureq 的 proxy-from-env, 读这几个环境变量 (顺序即优先级, 取第一个能解析的):
+
+```txt
+ALL_PROXY > all_proxy > HTTPS_PROXY > https_proxy > HTTP_PROXY > http_proxy
+```
+
+- 地址 scheme 支持 `http://`, `socks5://` / `socks://`, `socks4://`, `socks4a://`; **不支持 `https://`** 代理 (ureq 2.12.1 不识别, 该变量被静默跳过, 请求走直连)
+- 用户名密码可内嵌: `http://user:pass@host:port`
+- `NO_PROXY` / `no_proxy` **不受支持**: ureq 的 proxy-from-env 不读它们, 内网直连主机也会被代理, 有需要就只在内网环境不设代理变量
+
+**端点覆盖**
+
+`check` 的两个上游 API 基地址可被覆盖, 用于镜像站或网关:
+
+| 变量                  | 平台        | 默认值                        |
+| --------------------- | ----------- | ----------------------------- |
+| `MODELSCOPE_ENDPOINT` | ModelScope  | `https://www.modelscope.cn`   |
+| `HF_ENDPOINT`         | HuggingFace | `https://huggingface.co`      |
+
+- 只收 `http://` / `https://` 开头的完整地址, 非法的报 Usage 并带变量名与取值
+- 尾部 `/` 剥除 (`https://hf-mirror.com/` 与 `...com` 等价); 空值与纯空白当作未设置
+- 覆盖了非默认端点时, fetch 打一行 `INFO: Endpoint: <base>` 让镜像可见; 代理不在这里打日志, 由 ureq 静默生效
+
 `--debug` 的每一行都带毫秒时间戳, 排查并发问题时能按时间把窗口决策与逐文件判定排起来
 
 命令或选项打错时会提示最接近的那个, 属于别的命令的选项会直接说明归属
