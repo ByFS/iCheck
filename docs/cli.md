@@ -117,25 +117,25 @@ WARN: 2 files are excluded by the exclude list, they are not in the baseline
 
 **批量与管道精简**
 
-组合标志步数多于 1, 或模型目录多于 1 (子命令形态同样), 即进入批量输出; 单命令单模型完全不进批量, 输出与从前逐字节一致:
+组合标志步数多于 1, 或模型目录多于 1 (子命令形态同样), 即进入批量输出; 单命令单模型完全不进批量, 输出逐字节稳定;完整格式约定见 [output](specs/output.md), 这里只给行为要点:
 
 - stdout 省略 `[PASS]` 行, 每模型只留非 pass 行与摘要块; `FAIL` / `MISSING` / `ADDED` 等照常成行
-- stderr 关掉普通 `INFO`, 只留 `WARN` / `ERROR` 与结构行; `--info` 恢复全量 `INFO`, `--debug` 隐含它 (注意: 恢复的只是 INFO 行, `[PASS]` 省略与总表不回退)
-- 每模型开始前打一条分隔线 `==== Root: <path> ====`, 全部跑完打 `==== Summary ====` 总表, 每模型一行 `<path>: <步>: <结果> | <步>: <结果> | exit n` (管道跑多步时有多个 `步: 结果` 段), 结果为 `pass` / `fail(n)` / `error`; 管道形态的模型级硬错误在总表记 `-` (原因在 `ERROR` 行), 子命令形态记 `<步>: error`
-- 进度行独立于级别过滤, 终端下不受精简影响
+- stderr 关掉普通 `INFO`, 只留 `WARN` / `ERROR` 与结构行; `--info` 恢复全量 `INFO`, `--debug` 隐含它 (恢复的只是 INFO 行, `[PASS]` 省略与完成行/总表不回退)
+- 每模型跑完打一行完成行 `[ n] <path>  <status>`, 序号右对齐两位; 全部跑完打 `──── Summary ────` 总表, 每模型一行, 同列再加 ` · exit <code>`; 管道多步时 `<status>` 用竖线串联 (`✓ generate pass | ✓ verify pass`)
+- 守卫拒绝与硬错误只保留 `ERROR` 行, 不打状态行; 批量下硬错误在总表记 `✗ error` (子命令形态 `✗ <步> error`)
 
 ```bash
 # 模拟数据: 两个正常模型加一个没锚点的, 批量巡检
 ./icheck -v /data/models/deepseek-ai/A /data/models/deepseek-ai/B /data/models/deepseek-ai/C
-==== Root: /data/models/deepseek-ai/A ====
-==== Root: /data/models/deepseek-ai/B ====
-==== Root: /data/models/deepseek-ai/C ====
+[ 1] /data/models/deepseek-ai/A  ✓ verify pass
+[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2)
 ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not found, run generate first
+[ 3] /data/models/deepseek-ai/C  ✗ error
 
-==== Summary ====
-/data/models/deepseek-ai/A: verify: pass | exit 0
-/data/models/deepseek-ai/B: verify: fail(2) | exit 2
-/data/models/deepseek-ai/C: - | exit 3
+──── Summary ────
+[ 1] /data/models/deepseek-ai/A  ✓ verify pass · exit 0
+[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2) · exit 2
+[ 3] /data/models/deepseek-ai/C  ✗ error · exit 3
 ```
 
 整体退出码仍是各模型取最差; 报告与日志双流契约不变, 精简只是少打行, 贴工单时 stdout 依然自洽
@@ -173,13 +173,13 @@ ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not
 
 **进度行**
 
-只在 stderr 是终端时绘制, 用 `\r` 覆盖同一行, 不会写进重定向的文件
+只在 stderr 是终端时绘制, 用 `\r` 覆盖同一行, 不会写进重定向的文件; 批量/管道模式行首带模型上下文
 
 ```txt
-  [12/90] 68.42/510.31 GB (13.4%)  3.53 GB/s  workers: 8
+⏳ 12/90 files · 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s · 8 workers
 ```
 
-速率是最近一个窗口的实测值, 判断瓶颈在存储还是 CPU 就看它; `workers` 是当前实际在并发读取的线程数
+速率是最近一个窗口的实测值, 判断瓶颈在存储还是 CPU 就看它; `ETA` 只在速率 > 0 时给出, `workers` 是当前实际在并发读取的线程数; 完整格式见 [output](specs/output.md)
 
 ### check
 
@@ -212,7 +212,7 @@ deepseek-ai/
 ```bash
 # 检查模型的 ModelScope 官方 Hash
 ./icheck check /data/models/deepseek-ai/DeepSeek-V4.1-Flash deepseek-ai/DeepSeek-V4.1-Flash --source ms
-INFO: Source: ModelScope
+INFO: Root: /data/models/deepseek-ai/DeepSeek-V4.1-Flash
 INFO: Model ID: deepseek-ai/DeepSeek-V4.1-Flash
 INFO: Fetching upstream manifest
 INFO: Upstream manifest: 90 files
@@ -235,6 +235,7 @@ Failed: 0
 State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/official/official_hash.json
 
 Result: PASS
+check ✓ PASS · 90/90 · 3m12s
 ```
 
 会生成 official_hash.json

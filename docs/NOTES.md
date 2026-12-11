@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09T18:40:00+08:00
-updated: 2026-12-10T14:35:00+08:00
+updated: 2026-12-11T10:40:00+08:00
 ---
 
 # NOTES
@@ -77,13 +77,14 @@ updated: 2026-12-10T14:35:00+08:00
 - 别把 `.iCheck/exclude` 与 `anchor_index.excluded` 混为一谈: 后者是 generate 建锚时的本地遍历跳过集 (`.iCheck`, `.git` 等, 定死在锚点里), 前者是可随走随改的口径清单
 - `verify` 现读而 `check` 记快照: 改 `.iCheck/exclude` 后 `verify` 立即生效, `check` 必须先过守卫
 
-## 输出分级与批量精简 (8ce4174)
+## 输出分级与批量精简 (8ce4174, 状态行由 a1080d6 统一)
 
 - 双流契约未动: 报告仍走 stdout, 日志仍走 stderr; 精简只发生在批量/管道 (步数 >1 或目录数 >1), 单命令单模型逐字节不变
-- 精简内容: stdout 省 `[PASS]` 行; stderr 关普通 INFO, 保留 WARN/ERROR, 加 `==== Root: <path> ====` 分隔线与 `==== Summary ====` 总表 (每模型一行, 整体退出码仍取最差)
+- 精简内容: stdout 省 `[PASS]` 行; stderr 关普通 INFO, 保留 WARN/ERROR; a1080d6 起取消 `==== Root ====` 分隔线, 改每模型完成行 `[ n] <path>  <status>`, 总表 `──── Summary ────` 每模型一行
 - `--info` / `--debug` 显式优先于精简: 恢复的是 INFO 行, **不恢复 `[PASS]` 行也不去掉总表** — 想要逐字节旧输出就老老实实单命令单模型跑
-- 管道形态模型级硬错误总表记 `-` (原因在 ERROR 行), 子命令形态记 `<步>: error` — 两种形态别混着断言同一形状
-- 进度行是终端专属的结构输出, 不过 INFO 过滤, 批量下照常绘制
+- a1080d6 统一状态语言: `✓ pass` / `⚠ WARNING` / `✗ fail(n)` / `✗ error`, 完成行与总表行同列; 管道多步竖线串联 `✓ generate pass | ✓ verify pass`
+- 硬错误总表形态: 管道 (labels 空) 记 `✗ error`, 子命令记 `✗ <步> error`, 原因在 ERROR 行; 守卫拒绝不打状态行
+- 进度行是终端专属的结构输出, 不过 INFO 过滤, 批量下照常绘制, 行首带 `<path>·<step>` 上下文
 
 坑: 脚本里若靠 `[PASS]` 行统计通过文件数, 批量模式会数到 0 — 用摘要块的 `Passed:` 行代替
 

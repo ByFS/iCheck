@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25T00:43:00+08:00
-updated: 2026-09-28T17:35:00+08:00
+updated: 2026-12-11T10:40:00+08:00
 ---
 
 # iCheck
@@ -25,6 +25,7 @@ iCheck 是一个 AI 模型完整性校验工具, 利用官方哈希建立可信�
 
 [设计总纲](docs/DESIGN.md)
 [命令行](docs/cli.md)
+[输出格式](docs/specs/output.md)
 [官方哈希格式](docs/specs/official_hash.md)
 [锚点索引格式](docs/specs/anchor_index.md)
 [锚点哈希格式](docs/specs/anchor_hash.md)
