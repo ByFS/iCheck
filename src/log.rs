@@ -71,7 +71,12 @@ pub fn debug(args: fmt::Arguments<'_>) {
     if !debug_on() {
         return;
     }
-    let stamp = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+    // 固定格式的格式化不会失败; 用 UTC 保证跨时区排查时时间线一致
+    let stamp = time::OffsetDateTime::now_utc()
+        .format(&time::macros::format_description!(
+            "[hour]:[minute]:[second].[subsecond digits:3]"
+        ))
+        .expect("fixed-format timestamp formatting cannot fail");
     emit("DEBUG", Some(stamp), args);
 }
 

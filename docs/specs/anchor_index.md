@@ -10,8 +10,8 @@ updated: 2026-10-08T12:33:14+08:00
 ```json
 {
     "tool": "icheck 0.1.0",
-    "created_at": "2026-09-25T01:20:00+08:00",
-    "updated_at": "2026-09-25T13:40:00+08:00",
+    "created_at": "2026-09-24T17:20:00Z",
+    "updated_at": "2026-09-25T05:40:00Z",
     "official_hash": ".iCheck/official/official_hash.json",
     "anchor_hash": ".iCheck/anchor/anchor_hash.json",
     "excluded": [
