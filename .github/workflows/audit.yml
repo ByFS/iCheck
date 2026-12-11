@@ -1,0 +1,26 @@
+name: Audit
+
+# 依赖漏洞扫描: 定时跑 + 主干变化 + PR 预览。
+# 直接用 cargo audit 而不是 audit-check: 后者需要 checks:write 才能发布
+# check-run, 权限不足时会自己报红, 掩盖真正的漏洞报告。
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit
+        run: cargo audit

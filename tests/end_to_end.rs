@@ -113,6 +113,70 @@ fn anchor_exists(root: &Path) -> bool {
     root.join(".iCheck/anchor/anchor_index.json").exists()
 }
 
+/// `.iCheck` 是目录符号链接时, generate 必须拒绝写入, 链接目标里不能落下任何文件
+#[cfg(unix)]
+#[test]
+fn generate_refuses_a_symlinked_state_directory() {
+    let root = model("symlink-generate", None);
+    let target = scratch("symlink-generate-target");
+    std::fs::remove_dir_all(root.join(".iCheck")).unwrap();
+    std::os::unix::fs::symlink(&target, root.join(".iCheck")).unwrap();
+
+    let g = run(&["generate", root_of(&root)]);
+    assert_eq!(
+        code(&g),
+        3,
+        "stdout:\n{}\nstderr:\n{}",
+        stdout(&g),
+        stderr(&g)
+    );
+    let err = stderr(&g);
+    assert!(err.contains(".iCheck"), "error must name the link path:\n{err}");
+    assert!(
+        err.contains("symlinked state directories are refused"),
+        "error must say symlinked state directories are refused:\n{err}"
+    );
+    assert!(!anchor_exists(&root));
+
+    let leaked: Vec<_> = std::fs::read_dir(&target)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "the link target must receive nothing, found {leaked:?}"
+    );
+}
+
+/// 读路径同样拒绝: verify 不能穿过符号链接去读锚点
+#[cfg(unix)]
+#[test]
+fn verify_refuses_a_symlinked_state_directory() {
+    let root = model("symlink-verify", None);
+    assert_eq!(code(&run(&["generate", root_of(&root)])), 0);
+
+    // 把真实的 .iCheck 搬到模型目录之外, 原位置换成指向它的符号链接
+    let store = scratch("symlink-verify-store");
+    let stored = store.join("state");
+    std::fs::rename(root.join(".iCheck"), &stored).unwrap();
+    std::os::unix::fs::symlink(&stored, root.join(".iCheck")).unwrap();
+
+    let v = run(&["verify", root_of(&root)]);
+    assert_eq!(
+        code(&v),
+        3,
+        "stdout:\n{}\nstderr:\n{}",
+        stdout(&v),
+        stderr(&v)
+    );
+    let err = stderr(&v);
+    assert!(err.contains(".iCheck"), "error must name the link path:\n{err}");
+    assert!(
+        err.contains("symlinked state directories are refused"),
+        "error must say symlinked state directories are refused:\n{err}"
+    );
+}
+
 #[test]
 fn generate_then_verify_passes() {
     let root = model("pass", None);

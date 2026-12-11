@@ -1,0 +1,53 @@
+name: Autotag
+
+# main 上的版本变化自动发版: 打 tag 并调度 release.yml。
+# GITHUB_TOKEN 创建的 tag 不会触发 push tag 事件, 所以必须显式 dispatch。
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: autotag-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tag:
+    name: Tag and dispatch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether the version tag exists
+        id: ver
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git ls-remote --tags origin "refs/tags/v$VERSION" | grep -q .; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the tag
+        if: steps.ver.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/git/refs" \
+            -f ref="refs/tags/v${{ steps.ver.outputs.version }}" \
+            -f sha="${{ github.sha }}"
+
+      - name: Dispatch the release workflow
+        if: steps.ver.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run release.yml --ref main \
+            -f tag="v${{ steps.ver.outputs.version }}"
