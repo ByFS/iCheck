@@ -1,27 +1,92 @@
 name: CI
 
 # release.yml 只在打 tag 时跑测试, 平时坏了要等到发版才发现, 所以这里补一道
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
 
 permissions:
   contents: read
+
+# 同一分支的旧运行让位给新提交, push 与 pull_request 的重复运行也只留一个
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     name: Test and lint
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Test
         run: cargo test --all-targets --locked
 
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+
+  msrv:
+    name: MSRV 1.88
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.88"
+
+      - uses: Swatinem/rust-cache@v2
+
+      # rust-version 声明的是 1.88, 这里钉住最低支持版本, 防止代码或依赖偷偷抬高门槛
+      - name: Check on the oldest supported toolchain
+        run: cargo check --all-targets --locked
+
+  cross:
+    name: Cross compile check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      # check 不链接, 不需要交叉链接器; 发布前就能暴露跨平台编译问题
+      - name: Check aarch64
+        run: cargo check --locked --target aarch64-unknown-linux-gnu
+
+      - name: Check windows
+        run: cargo check --locked --target x86_64-pc-windows-msvc
+
+  coverage:
+    name: Coverage
+    # 覆盖率只跟主干与集成分支, 不在每个 PR 上跑
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Measure
+        run: cargo llvm-cov --all-targets --locked --summary-only | tee coverage.txt
+
+      - name: Publish to the job summary
+        if: always()
+        run: cat coverage.txt >> "$GITHUB_STEP_SUMMARY" || true
