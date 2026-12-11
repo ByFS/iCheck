@@ -53,6 +53,7 @@ pub fn resolve_check(
     model_given: Option<&str>,
     source_given: Option<Platform>,
 ) -> Result<(String, Platform)> {
+    anchor::ensure_state_dirs(root)?;
     let state_path = anchor::official_path(root);
     let state: Option<OfficialHash> = jsonio::load(&state_path)?;
     let recorded = state

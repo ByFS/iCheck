@@ -35,6 +35,7 @@ enum Slot {
 
 pub fn run(root: &Path) -> Result<Outcome> {
     let started = std::time::Instant::now();
+    anchor::ensure_state_dirs(root)?;
     let index_path = anchor::index_path(root);
     let index: AnchorIndex = jsonio::load(&index_path)?.ok_or_else(|| {
         Error::Data(format!("{} not found, run generate first", index_path.display()))

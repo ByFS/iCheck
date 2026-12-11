@@ -19,6 +19,7 @@ pub struct Outcome {
 
 pub fn run(root: &Path, force: bool) -> Result<Outcome> {
     let started = std::time::Instant::now();
+    anchor::ensure_state_dirs(root)?;
     let official_path = anchor::official_path(root);
     let official: OfficialHash = jsonio::load(&official_path)?.ok_or_else(|| {
         Error::Data(format!("{} not found, run check first", official_path.display()))
