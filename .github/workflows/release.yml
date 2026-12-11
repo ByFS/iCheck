@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - "v*"
 
 # 默认只读, 需要写权限的只有最后那个建 release 的 job
 permissions:
@@ -156,6 +156,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          # alpha/beta/rc 后缀的 tag 走 GitHub 预发布, 不占用 latest
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             artifacts/icheck-linux-x86_64/*
             artifacts/icheck-linux-arm64/*
