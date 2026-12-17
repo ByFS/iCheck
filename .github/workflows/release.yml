@@ -4,8 +4,8 @@ on:
   push:
     tags:
       - "v*"
-  # autotag.yml 手动调度; GITHUB_TOKEN 创建的 tag 不会触发 push tag 事件,
-  # 所以自动发布走 workflow_dispatch, 两个入口共用 TAG
+  # workflow_dispatch 两个用途: autotag 调度正式版本 (无后缀), 或人工发布里程碑预发布;
+  # GITHUB_TOKEN 创建的 tag 不会触发 push tag 事件, 所以自动发布走 dispatch, 两个入口共用 TAG
   workflow_dispatch:
     inputs:
       tag:

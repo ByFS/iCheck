@@ -47,6 +47,8 @@ updated: 2026-12-11T14:25:00+08:00
 - **预发布阶段规则**: 未到生产发布前, 版本必须带后缀 (`-alpha.N` / `-beta.N` / `-rc.N`), 不允许裸版本号; 生产发布才去掉后缀
 - `.github/workflows/release.yml` 的 verify job 校验 tag 版本 == `Cargo.toml` 版本, 不一致直接失败; 触发模式 `v*`, 带 `-` 的 tag 自动标记为 GitHub prerelease (不占 latest)
 - 例: `-cgv` 组合标志 (acb6856) 落在 0.2.0 bump (3f75dde) 之前, 所以 0.2.0 已包含它, bump 之后没有新代码提交就不再动版本号
+- **发布节奏 (issue #27)**: prerelease 后缀是给外部测试者的发布通道, 不是构建号; 日常批次只 bump 版本 + 跑 CI, 不发 GitHub Release; 预发布只在里程碑手动 `workflow_dispatch` 发布; autotag 只处理无后缀的正式版本
+- 反例: 6 天内连发 4 个 prerelease (alpha.2/3/4 与 0.7.0-alpha.1), 没有外部消费者, Releases 页被内部构建淹没
 
 坑: "改了功能为什么二进制还叫旧版本" — 因为没发版, 功能提交与版本 bump 解耦
 
