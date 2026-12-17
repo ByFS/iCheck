@@ -98,12 +98,9 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
 
     match command {
         "check" => {
-            let (positional, revision, source, force) = check_args(&args[1..])?;
-            let r = cli::classify_positionals(&positional)?;
-            // 老式显式 ID 只在单模型时有意义
-            if r.roots.len() > 1 && r.model_id.is_some() {
-                return Err(Error::Usage(too_many_args(&positional)));
-            }
+            let parsed = check_args(&args[1..])?;
+            let r = cli::classify_positionals(&parsed.positional)?;
+            let model = model_argument(&parsed, &r)?;
             // 多模型 = 批量: 精简输出 + 分隔线 + 总表; 单模型保持现状
             let batch = r.roots.len() > 1;
             let mut b = BatchRun::new();
@@ -117,10 +114,10 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                 }
                 let (code, verdict) = match run_check_one(
                     root,
-                    r.model_id.as_deref(),
-                    revision.as_deref(),
-                    source,
-                    force,
+                    model.as_deref(),
+                    parsed.revision.as_deref(),
+                    parsed.source,
+                    parsed.force,
                 ) {
                     Ok(v) => v,
                     // 单模型的硬错误 (无记录且推导失败 / 上游 404 / 记录损坏):
@@ -451,13 +448,10 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     // 位置参数按要跑的步语义解析出根列表: check 在场时整行归 check 的形状
     // (目录们 + 可选老式 ID), 否则目录们
     let (roots, model_id) = if plan.check {
-        let (positional, _revision, _source, _force) = check_args(&plan.rest)?;
-        let r = cli::classify_positionals(&positional)?;
-        // 老式显式 ID 只在单模型时有意义
-        if r.roots.len() > 1 && r.model_id.is_some() {
-            return Err(Error::Usage(too_many_args(&positional)));
-        }
-        (r.roots, r.model_id)
+        let parsed = check_args(&plan.rest)?;
+        let r = cli::classify_positionals(&parsed.positional)?;
+        let model = model_argument(&parsed, &r)?;
+        (r.roots, model)
     } else if plan.generate {
         let (positional, _) = path_and_flags(&plan.rest, "generate", true)?;
         let r = cli::classify_positionals(&positional)?;
@@ -520,15 +514,21 @@ fn run_pipeline_one(
     if plan.check {
         // check 步: --source/--revision 与显式 ID 从 rest 里再解一次,
         // 传给本模型的 check (多模型时只有路径属于各自的模型)
-        let (_, revision, source, force) = check_args(&plan.rest)?;
-        let (code, verdict) = run_check_one(root, model_id, revision.as_deref(), source, force)?;
+        let parsed = check_args(&plan.rest)?;
+        let (code, verdict) = run_check_one(
+            root,
+            model_id,
+            parsed.revision.as_deref(),
+            parsed.source,
+            parsed.force,
+        )?;
         labels.push(step_label("check", code, verdict));
         if code != ExitCode::SUCCESS {
             return Ok((code, labels));
         }
         // generate 顺路: 复用 root 与 force; verify 收尾
         if plan.generate {
-            let (code, verdict) = run_generate_one(root, force)?;
+            let (code, verdict) = run_generate_one(root, parsed.force)?;
             labels.push(step_label("generate", code, verdict));
             if code != ExitCode::SUCCESS {
                 return Ok((code, labels));
@@ -633,11 +633,12 @@ const OPTIONS: [&str; 9] = [
 /// 来源名, 打错时用来提示
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
 /// 只在某个命令下有意义的选项, 用错了就直接说清它属于谁
-const COMMAND_ONLY: [(&str, &str); 4] = [
+const COMMAND_ONLY: [(&str, &str); 5] = [
     ("-f", "check and generate"),
     ("--force", "check and generate"),
     ("--revision", "check"),
     ("--source", "check"),
+    ("--model", "check"),
 ];
 const HELP_HINT: &str = "run `icheck --help` for usage";
 
@@ -756,17 +757,26 @@ fn path_and_flags(
     Ok((positional, force))
 }
 
-/// check 最多收两个位置参数(路径 / 模型 ID), 外加 --source、--revision 与 --force
+/// check 的位置参数 (都是目录) 与选项
 ///
-/// 来源改成选项而不是位置参数: 路径与模型 ID 都能省掉之后, "第一个位置参数到底是
-/// 路径还是来源"就说不清了
-type CheckArgs = (Vec<String>, Option<String>, Option<Platform>, bool);
+/// 模型 ID 走 --model; 老式的第二位置参数仍接受, 但打弃用警告
+#[derive(Debug)]
+struct CheckArgs {
+    positional: Vec<String>,
+    revision: Option<String>,
+    source: Option<Platform>,
+    model: Option<String>,
+    force: bool,
+}
 
 fn check_args(args: &[String]) -> Result<CheckArgs> {
-    let mut positional = Vec::new();
-    let mut revision = None;
-    let mut source = None;
-    let mut force = false;
+    let mut parsed = CheckArgs {
+        positional: Vec::new(),
+        revision: None,
+        source: None,
+        model: None,
+        force: false,
+    };
     let mut it = args.iter();
 
     while let Some(a) = it.next() {
@@ -775,30 +785,70 @@ fn check_args(args: &[String]) -> Result<CheckArgs> {
                 let v = it
                     .next()
                     .ok_or_else(|| Error::Usage("--revision requires a value".to_string()))?;
-                revision = Some(v.clone());
+                parsed.revision = Some(v.clone());
             }
             "--source" => {
                 let v = it
                     .next()
                     .ok_or_else(|| Error::Usage("--source requires a value".to_string()))?;
-                source = Some(Platform::parse(v).ok_or_else(|| unknown_source(v))?);
+                parsed.source = Some(Platform::parse(v).ok_or_else(|| unknown_source(v))?);
             }
-            "-f" | "--force" => force = true,
+            "--model" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| Error::Usage("--model requires a value".to_string()))?;
+                if !cli::looks_like_model_id(v) {
+                    return Err(Error::Usage(format!(
+                        "--model wants <author>/<model>, got {v}"
+                    )));
+                }
+                parsed.model = Some(v.clone());
+            }
+            "-f" | "--force" => parsed.force = true,
             // 选项跟在位置参数后面时最容易打错, 不能默默当成路径收下
             other if other.starts_with('-') => return Err(unknown_option("check", other)),
-            other => positional.push(other.to_string()),
+            other => parsed.positional.push(other.to_string()),
         }
     }
-    Ok((positional, revision, source, force))
+    Ok(parsed)
+}
+
+/// 选出本轮的模型 ID: --model 优先, 老式位置参数次之, 都没有交给记录/路径推导
+///
+/// 两个都给是用法错误: 两种写法叠在一起只会让人猜哪个生效;
+/// 老式位置参数打一次弃用警告 (不按模型重复打)
+fn model_argument(parsed: &CheckArgs, r: &cli::ClassifyResult) -> Result<Option<String>> {
+    if parsed.model.is_some() && r.model_from_positional {
+        return Err(Error::Usage(
+            "give the model id once: --model or the bare positional form, not both".to_string(),
+        ));
+    }
+    if let Some(id) = &parsed.model {
+        if r.roots.len() > 1 {
+            return Err(Error::Usage(format!(
+                "--model applies to a single directory, got {} of them",
+                r.roots.len()
+            )));
+        }
+        return Ok(Some(id.clone()));
+    }
+    if r.model_from_positional {
+        if r.roots.len() > 1 {
+            return Err(Error::Usage(too_many_args(&parsed.positional)));
+        }
+        crate::warn!("the positional model id is deprecated, use --model <id> instead");
+        return Ok(r.model_id.clone());
+    }
+    Ok(None)
 }
 
 fn print_help() {
     println!("iCheck - AI model integrity checker");
     println!();
     println!("Usage:");
-    println!("  icheck -cgv [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f]");
+    println!("  icheck -cgv [<dir>...] [--model <id>] [--source <name>] [--revision <rev>] [-f]");
     println!("  icheck --check --generate --verify [<dir>...] ...");
-    println!("  icheck check [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
+    println!("  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
     println!("  icheck generate [<dir>...] [-f|--force]");
     println!("  icheck verify [<dir>...]");
     println!();
@@ -806,7 +856,7 @@ fn print_help() {
     println!("  <dir>             one or more model directories; without any the current directory");
     println!("                    is used, or the nearest parent holding .iCheck. the model id for");
     println!("                    check comes from the record, else from the last two path parts");
-    println!("  <author>/<model>  an explicit model id (single directory only), overriding the record");
+    println!("  --model <id>      an explicit <author>/<model> (single directory only), overriding the record");
     println!("  --source          the platform recorded there, else ms");
     println!();
     println!("Steps (run in this order no matter how you write them):");
@@ -830,6 +880,8 @@ fn print_help() {
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
     println!("  --info          show all INFO lines (batch and pipeline modes trim them by default)");
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
+    println!("  --model <id>    check: explicit <author>/<model>, overriding the record; the");
+    println!("                  bare positional form still works but is deprecated");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
     println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");

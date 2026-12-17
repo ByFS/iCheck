@@ -129,6 +129,7 @@ pub fn classify_positionals(args: &[String]) -> Result<ClassifyResult> {
         return Ok(ClassifyResult {
             roots: vec![root],
             model_id: None,
+            model_from_positional: false,
         });
     };
     let first_path = PathBuf::from(first);
@@ -155,11 +156,24 @@ pub fn classify_positionals(args: &[String]) -> Result<ClassifyResult> {
         }
     }
 
-    Ok(ClassifyResult { roots, model_id })
+    // 同一目录可能被给出两次 (glob 与显式路径同时命中): 按规范路径去重,
+    // 保持首次出现的顺序, 否则同一个模型会被跑两遍
+    let mut seen = std::collections::HashSet::new();
+    roots.retain(|p| {
+        let canon = p.canonicalize().unwrap_or_else(|_| p.clone());
+        seen.insert(canon)
+    });
+
+    let model_from_positional = model_id.is_some();
+    Ok(ClassifyResult {
+        roots,
+        model_id,
+        model_from_positional,
+    })
 }
 
 /// 模型 ID 的形状: author/model, 两个非空段
-fn looks_like_model_id(s: &str) -> bool {
+pub fn looks_like_model_id(s: &str) -> bool {
     let parts: Vec<&str> = s.split('/').collect();
     parts.len() == 2 && parts.iter().all(|p| !p.is_empty())
 }
@@ -168,8 +182,10 @@ fn looks_like_model_id(s: &str) -> bool {
 pub struct ClassifyResult {
     /// 全部是存在的目录: 单模型一个元素, 多模型多个
     pub roots: Vec<PathBuf>,
-    /// 老式显式模型 ID (仅单模型时有)
+    /// 老式显式模型 ID (仅单模型时有), 已弃用, 用 --model 代替
     pub model_id: Option<String>,
+    /// model_id 是否来自位置参数: 用来打一次弃用警告
+    pub model_from_positional: bool,
 }
 
 #[cfg(test)]
@@ -397,5 +413,43 @@ mod tests {
         let plan = crate::parse_flags(&args).unwrap();
         assert!(!plan.check && !plan.generate && plan.verify);
         assert_eq!(plan.rest, ["/m"]);
+    }
+
+    /// 同一个目录给两次按一次算: 否则同一个模型跑两遍, 第二次还会撞已完成守卫
+    #[test]
+    fn duplicate_roots_collapse_to_one() {
+        let a = scratch("dedupe-a");
+        let b = scratch("dedupe-a"); // 同一路径的另一种写法
+        let rel = a.file_name().unwrap().to_str().unwrap().to_string();
+        let parent = a.parent().unwrap();
+        let args = vec![a.to_str().unwrap().to_string(), format!("{}/{}", parent.display(), rel)];
+        let r = classify_positionals(&args).unwrap();
+        assert_eq!(r.roots.len(), 1, "{:?}", r.roots);
+        let _ = b;
+    }
+
+    /// --model 选项本身校验形状; 位置参数的老式 ID 只标记为弃用来源
+    #[test]
+    fn model_option_and_legacy_positional_are_distinguishable() {
+        let dir = scratch("model-opt");
+        let args = vec!["--model".to_string(), "a/b".to_string(), dir.display().to_string()];
+        let parsed = crate::check_args(&args).unwrap();
+        assert_eq!(parsed.model.as_deref(), Some("a/b"));
+        let r = classify_positionals(&parsed.positional).unwrap();
+        assert!(!r.model_from_positional);
+
+        let legacy = vec![dir.display().to_string(), "a/b".to_string()];
+        let parsed = crate::check_args(&legacy).unwrap();
+        let r = classify_positionals(&parsed.positional).unwrap();
+        assert_eq!(r.model_id.as_deref(), Some("a/b"));
+        assert!(r.model_from_positional);
+    }
+
+    /// --model 形状不对时不触网直接报用法
+    #[test]
+    fn model_option_rejects_a_non_id() {
+        let args = vec!["--model".to_string(), "bare".to_string()];
+        let err = crate::check_args(&args).unwrap_err();
+        assert!(format!("{err}").contains("<author>/<model>"), "{err}");
     }
 }

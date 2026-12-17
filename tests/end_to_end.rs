@@ -1019,18 +1019,34 @@ fn serve_manifest(json: &str) -> (u16, std::thread::JoinHandle<()>) {
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let body = json.to_string();
     let handle = std::thread::spawn(move || {
-        let (mut sock, _) = listener.accept().expect("no request reached the mock");
-        let mut buf = [0u8; 4096];
-        let _ = sock.read(&mut buf);
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = sock.write_all(resp.as_bytes());
+        // 客户端可能在触网前就退出 (用法错误), 等不到请求也不能把测试挂死
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match listener.accept() {
+                Ok((mut sock, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes());
+                    return;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() > deadline {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        }
     });
     (port, handle)
 }
@@ -1136,4 +1152,102 @@ fn batch_rows_report_warning_for_missing_only() {
         "batch rows must show the verdict:\n{err}"
     );
     assert!(!err.contains("fail(1)"), "warning is not a failure:\n{err}");
+}
+
+/// 同一目录重复给出只跑一次 (去重), --model 的显式 ID 不再靠位置参数猜
+#[test]
+fn duplicate_roots_run_once_and_model_option_is_unambiguous() {
+    let root = scratch("dedupe-run");
+    put(&root, "weights.bin", b"w\n");
+    let manifest = format!(
+        r#"{{"siblings":[{{"rfilename":"weights.bin","size":2,"lfs":{{"sha256":"{}","size":2}}}}]}}"#,
+        sha256_hex(b"w\n")
+    );
+    let (port, server) = serve_manifest(&manifest);
+    let path = root.to_str().unwrap().to_string();
+    let out = Command::new(BIN)
+        .args(["check", &path, &path, "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let report = stdout(&out);
+    assert_eq!(code(&out), 0, "{report}{}", stderr(&out));
+    assert_eq!(
+        report.matches("Result:").count(),
+        1,
+        "the same directory must run once:\n{report}"
+    );
+}
+
+/// 老式位置参数模型 ID 仍可用, 但打一次弃用警告; --model 不打
+#[test]
+fn legacy_positional_model_id_warns_and_model_option_does_not() {
+    let root = scratch("legacy-model");
+    put(&root, "weights.bin", b"w\n");
+    let modern_root = scratch("modern-model");
+    put(&modern_root, "weights.bin", b"w\n");
+    let manifest = format!(
+        r#"{{"siblings":[{{"rfilename":"weights.bin","size":2,"lfs":{{"sha256":"{}","size":2}}}}]}}"#,
+        sha256_hex(b"w\n")
+    );
+    let path = root.to_str().unwrap().to_string();
+
+    let (port, server) = serve_manifest(&manifest);
+    let legacy = Command::new(BIN)
+        .args(["check", &path, "demo/tiny", "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+    assert_eq!(code(&legacy), 0, "{}{}", stdout(&legacy), stderr(&legacy));
+    assert!(
+        stderr(&legacy).contains("the positional model id is deprecated"),
+        "{}",
+        stderr(&legacy)
+    );
+
+    let (port, server) = serve_manifest(&manifest);
+    let modern = Command::new(BIN)
+        .args([
+            "check",
+            modern_root.to_str().unwrap(),
+            "--model",
+            "demo/tiny",
+            "--source",
+            "hf",
+        ])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+    assert_eq!(code(&modern), 0, "{}{}", stdout(&modern), stderr(&modern));
+    assert!(!stderr(&modern).contains("deprecated"), "{}", stderr(&modern));
+}
+
+/// --model 只配单个目录; 与老式位置 ID 同时给是用法错误
+#[test]
+fn model_option_rejects_multiple_roots_and_double_giving() {
+    let a = scratch("model-guard-a");
+    let b = scratch("model-guard-b");
+    let out = run(&[
+        "check",
+        a.to_str().unwrap(),
+        b.to_str().unwrap(),
+        "--model",
+        "demo/tiny",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(stderr(&out).contains("single directory"), "{}", stderr(&out));
+
+    let out = run(&[
+        "check",
+        a.to_str().unwrap(),
+        "demo/tiny",
+        "--model",
+        "demo/tiny",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(stderr(&out).contains("not both"), "{}", stderr(&out));
 }
