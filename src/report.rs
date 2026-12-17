@@ -120,17 +120,43 @@ pub fn print_summary(pairs: &[(&str, String)], result: &str) {
     println!("{:<width$} {result}", "Result:", width = width);
 }
 
-/// 摘要块收尾的 Result 判定, check 与 verify 共用一套词
+/// 一次运行的结论, 摘要块与状态行共用
+///
+/// 退出码只看"有没有非 pass 条目", 而 WARNING 与 FAIL 都可能退出 1 (集合级差异),
+/// 光凭退出码分不出两者, 所以结论要单独传给状态行与批量完成行
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Pass,
+    Warning,
+    Fail,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Pass => "PASS",
+            Verdict::Warning => "WARNING",
+            Verdict::Fail => "FAIL",
+        }
+    }
+}
+
+/// 结论判定, check 与 verify 共用一套词
 ///
 /// FAIL 优先: 有内容或大小不符, 或读不了, 就是 FAIL
 /// 没有失败但有缺失或多余, 说明集合不完整但没有任何内容被证明是坏的, 报 WARNING
 /// 两者都没有才是 PASS
-pub fn result_of(failed: usize, missing: usize, added: usize) -> &'static str {
+pub fn verdict_of(failed: usize, missing: usize, added: usize) -> Verdict {
     if failed > 0 {
-        "FAIL"
+        Verdict::Fail
     } else if missing > 0 || added > 0 {
-        "WARNING"
+        Verdict::Warning
     } else {
-        "PASS"
+        Verdict::Pass
     }
+}
+
+/// 摘要块收尾的 Result 文本
+pub fn result_of(failed: usize, missing: usize, added: usize) -> &'static str {
+    verdict_of(failed, missing, added).label()
 }

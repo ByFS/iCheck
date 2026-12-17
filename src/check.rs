@@ -24,6 +24,10 @@ pub struct Outcome {
     /// 状态行用的计数与耗时: pass/total 与墙钟 (守卫拒绝时 0/0/0s)
     pub files_pass: usize,
     pub files_total: usize,
+    /// 其中缺失的条数: 状态行的结论按它区分 WARNING 与 FAIL
+    pub missing: usize,
+    /// 上游没给哈希的条数: 状态行给出覆盖范围
+    pub uncovered: usize,
     pub elapsed: std::time::Duration,
 }
 
@@ -229,6 +233,8 @@ pub fn run(
         hash_mismatch,
         files_pass: state.count(CheckState::Pass),
         files_total: state.files.len(),
+        missing: state.count(CheckState::Missing),
+        uncovered: uncovered.len(),
         elapsed: started.elapsed(),
     })
 }
