@@ -257,16 +257,22 @@ deepseek-ai/
 
 **两个来源的覆盖范围不一样**: ModelScope 对每个文件都给内容 SHA-256; HuggingFace 只给走 LFS 的文件(大权重)提供 `lfs.sha256`, 其余小文件只有 git blob SHA-1, 本工具只认内容 SHA-256, 所以这些文件不进基准, 也不会被校验
 
+上游清单的总数两个平台一致; 差别在于 HuggingFace 只有 52 个带内容哈希, 其余文件在报告里以 `[UNCOVERED]` 逐行列出, 摘要单独计 `Uncovered`:
+
 ```bash
-# ModelScope: 89 个文件全有哈希
+# ModelScope: 89 个文件全有哈希, 89 个都参与判定
 INFO: Upstream manifest: 89 files
 
-# HuggingFace: 同一个模型只有 52 个有
-INFO: Upstream manifest: 52 files
-WARN: 37 files have no content hash on the platform, they are not covered
+# HuggingFace: 同一个模型只有 52 个有哈希
+INFO: Upstream manifest: 89 files
+[UNCOVERED]     config.json
+[UNCOVERED]     tokenizer.json
+[UNCOVERED]     model.safetensors.index.json
+...
+[PASS]          model-00001-of-00048.safetensors
 ```
 
-未被覆盖的是 `config.json`, `tokenizer.json`, `model.safetensors.index.json` 这类文件, 看到那行 WARN 就知道这次校验的范围有多大, 不要只看 `Result: PASS` 就以为整个目录都过了
+`[UNCOVERED]` 的文件不在判定之列: 它们**不计入** `Passed` / `Failed` / `Missing`, 不改变 `Result` 与退出码; 它表达的是"这次校验覆盖到哪", 防止只看 `Result: PASS` 就以为整个目录都过了。批量模式下这些行与 `[PASS]` 行一起省略, 摘要里的 `Uncovered` 计数照常给出
 
 #### 中断与续跑
 

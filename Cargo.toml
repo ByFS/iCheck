@@ -1,6 +1,6 @@
 [package]
 name = "icheck"
-version = "0.6.1-alpha.3"
+version = "0.6.1-alpha.4"
 edition = "2024"
 # edition 2024 要 1.85, 但代码里用了 let-chains(if let .. && ..), 那是 1.88 才稳定的
 rust-version = "1.88"
@@ -18,6 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "2", features = ["proxy-from-env", "socks-proxy"] }
+
+[dev-dependencies]
+sha2 = "0.10"
 
 [profile.release]
 # 热循环只有读与哈希两件事, 让它跨 crate 内联; 代价只是构建慢一点
