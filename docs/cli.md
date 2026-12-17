@@ -121,23 +121,23 @@ WARN: 2 files are excluded by the exclude list, they are not in the baseline
 
 - stdout 省略 `[PASS]` 行, 每模型只留非 pass 行与摘要块; `FAIL` / `MISSING` / `ADDED` 等照常成行
 - stderr 关掉普通 `INFO`, 只留 `WARN` / `ERROR` 与结构行; `--info` 恢复全量 `INFO`, `--debug` 隐含它 (恢复的只是 INFO 行, `[PASS]` 省略与完成行/总表不回退)
-- 每模型跑完打一行完成行 `[ n] <path>  <status>`, 序号右对齐两位; 全部跑完打 `──── Summary ────` 总表, 每模型一行, 同列再加 ` · exit <code>`; 管道多步时 `<status>` 用竖线串联 (`✓ generate PASS | ✓ verify PASS`); 结论按 verdict 显示, 只有缺失/多余时是 `⚠ verify WARNING`, 内容不符才是 `✗ verify FAIL(2)`
-- 守卫拒绝与硬错误只保留 `ERROR` 行, 不打状态行; 批量下硬错误在总表记 `✗ error` (子命令形态 `✗ <步> error`)
+- 每模型跑完打一行完成行 `[ n] <path>  <status>`, 序号右对齐两位; 全部跑完打 `== Summary ==` 总表, 每模型一行, 同列再加 `, exit <code>`; 管道多步时 `<status>` 用竖线串联 (`generate PASS | verify PASS`); 结论按 verdict 显示, 只有缺失/多余时是 `verify WARNING`, 内容不符才是 `verify FAIL (exit 2)`
+- 守卫拒绝与硬错误只保留 `ERROR` 行, 不打状态行; 批量下硬错误在总表记 `error` (子命令形态 `<步> error`); 所有输出只用 ASCII 字符
 
 ```bash
 # 模拟数据: 两个正常模型, 一个缺文件 (WARNING), 一个没锚点 (硬错误)
 ./icheck -v /data/models/deepseek-ai/A /data/models/deepseek-ai/B /data/models/deepseek-ai/C /data/models/deepseek-ai/D
-[ 1] /data/models/deepseek-ai/A  ✓ verify PASS
-[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2)
-[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING
+[ 1] /data/models/deepseek-ai/A  verify PASS
+[ 2] /data/models/deepseek-ai/B  verify FAIL (exit 2)
+[ 3] /data/models/deepseek-ai/C  verify WARNING
 ERROR: bad data: /data/models/deepseek-ai/D/.iCheck/anchor/anchor_index.json not found, run generate first
-[ 4] /data/models/deepseek-ai/D  ✗ error
+[ 4] /data/models/deepseek-ai/D  error
 
-──── Summary ────
-[ 1] /data/models/deepseek-ai/A  ✓ verify PASS · exit 0
-[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2) · exit 2
-[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING · exit 1
-[ 4] /data/models/deepseek-ai/D  ✗ error · exit 3
+== Summary ==
+[ 1] /data/models/deepseek-ai/A  verify PASS, exit 0
+[ 2] /data/models/deepseek-ai/B  verify FAIL (exit 2), exit 2
+[ 3] /data/models/deepseek-ai/C  verify WARNING, exit 1
+[ 4] /data/models/deepseek-ai/D  error, exit 3
 ```
 
 整体退出码仍是各模型取最差; 报告与日志双流契约不变, 精简只是少打行, 贴工单时 stdout 依然自洽
@@ -178,7 +178,7 @@ ERROR: bad data: /data/models/deepseek-ai/D/.iCheck/anchor/anchor_index.json not
 只在 stderr 是终端时绘制, 用 `\r` 覆盖同一行, 不会写进重定向的文件; 批量/管道模式行首带模型上下文
 
 ```txt
-⏳ 12/90 files · 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s · 8 workers
+running 12/90 files, 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s, 8 workers
 ```
 
 速率是最近一个窗口的实测值, 判断瓶颈在存储还是 CPU 就看它; `ETA` 只在速率 > 0 时给出, `workers` 是当前实际在并发读取的线程数; 完整格式见 [output](specs/output.md)
@@ -237,7 +237,7 @@ Failed: 0
 State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/official/official_hash.json
 
 Result: PASS
-check ✓ PASS · 90/90 · 3m12s
+check PASS 90/90, 3m12s
 ```
 
 会生成 official_hash.json

@@ -318,7 +318,7 @@ pub fn print_progress(
         parts.push_str(&format!("  ETA {}", crate::log::fmt_duration_lossy(eta)));
     }
     crate::log::set_progress(Some(format!(
-        "⏳ {done}/{total} files · {:.2}/{:.2} GB ({pct:.1}%){parts} · {limit} workers",
+        "running {done}/{total} files, {:.2}/{:.2} GB ({pct:.1}%){parts}, {limit} workers",
         bytes as f64 / 1e9,
         total_bytes as f64 / 1e9
     )));
