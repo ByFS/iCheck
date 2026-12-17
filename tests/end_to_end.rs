@@ -697,9 +697,9 @@ fn multiple_directories_run_the_pipeline_each() {
     // PASS 行本身省略, 摘要块仍在
     assert!(!out.contains("[PASS]"), "batch mode drops pass rows: {out}");
     // 总表在 stderr: 每模型一行
-    assert!(err.contains("──── Summary ────"), "{err}");
-    assert!(err.contains("✓ generate PASS"), "{err}");
-    assert!(err.contains("✓ verify PASS"), "{err}");
+    assert!(err.contains("== Summary =="), "{err}");
+    assert!(err.contains("generate PASS"), "{err}");
+    assert!(err.contains("verify PASS"), "{err}");
     assert!(anchor_exists(&a) && anchor_exists(&b));
 }
 
@@ -904,8 +904,8 @@ fn batch_mode_keeps_only_the_failing_rows() {
         4,
         "{err}"
     );
-    assert!(err.contains("──── Summary ────"), "{err}");
-    assert!(err.contains("✗ verify FAIL(2)"), "{err}");
+    assert!(err.contains("== Summary =="), "{err}");
+    assert!(err.contains("verify FAIL (exit 2)"), "{err}");
 }
 
 /// --info 恢复批量模式下的全量 INFO 行
@@ -953,13 +953,13 @@ fn batch_completion_lines_carry_index_icon_and_duration() {
     let o = run(&["-v", root_of(&a), root_of(&b)]);
     let err = stderr(&o);
     assert_eq!(code(&o), 0, "{}", stdout(&o));
-    // 完成行: [ n] path  ✓ verify pass, 无耗时字段不行 (离线跑得快, 0.0s 也是字段)
+    // 完成行: [ n] path  verify PASS, 无耗时字段不行 (离线跑得快, 0.0s 也是字段)
     assert!(err.contains("[ 1] "), "{err}");
-    assert!(err.contains("✓ verify PASS"), "{err}");
+    assert!(err.contains("verify PASS"), "{err}");
     // 总表分隔线
-    assert!(err.contains("──── Summary ────"), "{err}");
+    assert!(err.contains("== Summary =="), "{err}");
     // 总表行带 exit 码
-    assert!(err.contains("· exit 0"), "{err}");
+    assert!(err.contains(", exit 0"), "{err}");
 }
 
 /// 单命令末尾状态行: check/generate/verify 各自的结构 (图标 | 命令 | 结果 | 数字 | 耗时)
@@ -970,14 +970,14 @@ fn single_command_prints_a_final_status_line() {
     let g = run(&["generate", root_of(&root)]);
     assert_eq!(code(&g), 0, "{}", stderr(&g));
     assert!(
-        stderr(&g).contains("generate ✓ PASS · ") && stderr(&g).contains(" · 0."),
+        stderr(&g).contains("generate PASS ") && stderr(&g).contains(", 0."),
         "{}",
         stderr(&g)
     );
 
     let v = run(&["verify", root_of(&root)]);
     assert_eq!(code(&v), 0, "{}", stderr(&v));
-    assert!(stderr(&v).contains("verify ✓ PASS · "), "{}", stderr(&v));
+    assert!(stderr(&v).contains("verify PASS "), "{}", stderr(&v));
 }
 
 /// WARNING 状态行带缺失与多余细节
@@ -991,7 +991,7 @@ fn warning_status_line_lists_missing_and_added() {
     let v = run(&["verify", root_of(&root)]);
     assert_eq!(code(&v), 1, "{}", stderr(&v));
     assert!(
-        stderr(&v).contains("verify ⚠ WARNING · missing 1 · added 1 · "),
+        stderr(&v).contains("verify WARNING missing 1, added 1, "),
         "{}",
         stderr(&v)
     );
@@ -1005,7 +1005,7 @@ fn fail_status_line_shows_exit_code() {
     let g = run(&["generate", root_of(&root)]);
     assert_eq!(code(&g), 1, "{}", stderr(&g));
     assert!(
-        stderr(&g).contains("generate ✗ FAIL · exit 1 · "),
+        stderr(&g).contains("generate FAIL exit 1, "),
         "{}",
         stderr(&g)
     );
@@ -1096,7 +1096,7 @@ fn check_lists_uncovered_files_without_failing() {
     assert_eq!(summary(&report, "Failed").as_deref(), Some("0"), "{report}");
     // 状态行给出覆盖范围: 通过/参与判定 以及未覆盖数
     assert!(
-        stderr(&out).contains("check ✓ PASS · 1/1 · 1 uncovered · "),
+        stderr(&out).contains("check PASS 1/1, 1 uncovered, "),
         "{}",
         stderr(&out)
     );
@@ -1128,7 +1128,7 @@ fn check_status_line_reports_warning_for_missing_only() {
     assert_eq!(code(&out), 1, "{report}{err}");
     assert_eq!(summary(&report, "Result").as_deref(), Some("WARNING"), "{report}");
     assert!(
-        err.contains("check ⚠ WARNING · missing 1 · "),
+        err.contains("check WARNING missing 1, "),
         "status line must follow the verdict, not the exit code:\n{err}"
     );
 }
@@ -1148,7 +1148,7 @@ fn batch_rows_report_warning_for_missing_only() {
     let err = stderr(&out);
     assert_eq!(code(&out), 1, "{}{err}", stdout(&out));
     assert!(
-        err.contains("⚠ verify WARNING"),
+        err.contains("verify WARNING"),
         "batch rows must show the verdict:\n{err}"
     );
     assert!(!err.contains("fail(1)"), "warning is not a failure:\n{err}");

@@ -234,10 +234,10 @@ impl BatchRun {
 
     /// 每个模型开始: 进度行带模型名 (上下文拼进每次重画)
     fn begin_model(&self, root: &std::path::Path, step: &str) {
-        log::set_progress_ctx(Some(format!("{}·{}", root.display(), step)));
+        log::set_progress_ctx(Some(format!("{} [{step}]", root.display())));
     }
 
-    /// 每个模型完成: `[ 3/14] <path>  ✓ PASS · 91/91 files · 3m12s`
+    /// 每个模型完成: `[ 3/14] <path>  check PASS 91/91 files, 3m12s`
     ///
     /// 序号对齐两位; 非终端环境与终端格式一致, 只是不做原地刷新
     fn done_model(&mut self, root: &std::path::Path, status: String, code: ExitCode) {
@@ -253,10 +253,10 @@ impl BatchRun {
             return;
         }
         log::raw_line("");
-        log::raw_line("──── Summary ────");
+        log::raw_line("== Summary ==");
         for (i, (root, status, code)) in self.rows.iter().enumerate() {
             log::raw_line(&format!(
-                "[{:>2}] {}  {} · exit {}",
+                "[{:>2}] {}  {}, exit {}",
                 i + 1,
                 root,
                 status,
@@ -266,17 +266,18 @@ impl BatchRun {
     }
 }
 
-/// 一步的结果文案, 完成行/总表共用: 图标 | 步 | 结论
+/// 一步的结果文案, 完成行/总表共用: 步 | 结论
 ///
-/// 结论与退出码分开: 仅集合级差异时退出 1 但结论是 WARNING, 不是 FAIL
+/// 结论与退出码分开: 仅集合级差异时退出 1 但结论是 WARNING, 不是 FAIL;
+/// 输出只用 ASCII, 老旧终端与串口控制台都能显示
 fn step_label(step: &str, code: ExitCode, verdict: report::Verdict) -> String {
     if rank_of(code) == 3 {
-        return format!("✗ {step} error");
+        return format!("{step} error");
     }
     match verdict {
-        report::Verdict::Pass => format!("✓ {step} PASS"),
-        report::Verdict::Warning => format!("⚠ {step} WARNING"),
-        report::Verdict::Fail => format!("✗ {step} FAIL({})", rank_of(code)),
+        report::Verdict::Pass => format!("{step} PASS"),
+        report::Verdict::Warning => format!("{step} WARNING"),
+        report::Verdict::Fail => format!("{step} FAIL (exit {})", rank_of(code)),
     }
 }
 
@@ -297,7 +298,7 @@ fn run_check_one(
     let verdict = report::verdict_of(outcome.non_pass - outcome.missing, outcome.missing, 0);
     let mut numbers = format!("{}/{}", outcome.files_pass, outcome.files_total);
     if outcome.uncovered > 0 {
-        numbers.push_str(&format!(" · {} uncovered", outcome.uncovered));
+        numbers.push_str(&format!(", {} uncovered", outcome.uncovered));
     }
     // 单命令末尾状态行 (批量模式的行由 BatchRun 打)
     status_line(
@@ -352,7 +353,7 @@ fn run_verify_one(root: &std::path::Path) -> Result<(ExitCode, report::Verdict)>
     Ok((code, verdict))
 }
 
-/// 状态行的结果段: 图标 | 结论 | 数字 | 细节 | 耗时
+/// 状态行的结果段: 结论 | 数字 | 细节 | 耗时
 ///
 /// 结论来自 verdict 而不是退出码: WARNING (集合不完整) 与 FAIL (内容损坏)
 /// 都可能退出 1, 只看退出码会把 WARNING 标成 FAIL
@@ -367,7 +368,7 @@ fn status_detail(
 ) -> String {
     let t = log::fmt_duration(elapsed);
     match verdict {
-        report::Verdict::Pass => format!("✓ PASS · {numbers} · {t}"),
+        report::Verdict::Pass => format!("PASS {numbers}, {t}"),
         report::Verdict::Warning => {
             let mut parts = Vec::new();
             if missing > 0 {
@@ -379,9 +380,9 @@ fn status_detail(
             if uncovered > 0 {
                 parts.push(format!("{uncovered} uncovered"));
             }
-            format!("⚠ WARNING · {} · {t}", parts.join(" · "))
+            format!("WARNING {}, {t}", parts.join(", "))
         }
-        report::Verdict::Fail => format!("✗ FAIL · exit {} · {t}", rank_of(code)),
+        report::Verdict::Fail => format!("FAIL exit {}, {t}", rank_of(code)),
     }
 }
 
@@ -489,7 +490,7 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
         };
         if batch {
             let status = if labels.is_empty() {
-                "✗ error".to_string()
+                "error".to_string()
             } else {
                 labels.join(" | ")
             };

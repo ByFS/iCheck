@@ -34,31 +34,32 @@ iCheck 输出格式的统一约定, 以 `a1080d6` 之后的行为为准;机器�
 
 ## 状态语言
 
-统一图标与状态词:
+统一状态词, 全部为 ASCII 字符 (老旧终端与串口控制台可显示, 不依赖 Unicode 字体):
 
-| 图标 | 含义 |
+| 状态词 | 含义 |
 | --- | --- |
-| `✓` | 通过 |
-| `⚠` | 警告 (WARNING, 集合不完整) |
-| `✗` | 失败或错误 (FAIL / 硬错误) |
+| `PASS` | 通过 |
+| `WARNING` | 警告 (集合不完整) |
+| `FAIL` | 失败或错误 (内容不符 / 硬错误) |
+| `error` | 硬错误 (步骤未完成, 原因见 `ERROR` 行) |
 
 ### 单命令收尾状态行
 
-每步跑完打一行, 结构 `命令 图标 结果 · 数字 · 耗时`, 落在 stderr:
+每步跑完打一行, 结构 `命令 结果 数字, 耗时`, 落在 stderr:
 
 ```txt
-check    ✓ PASS · 90/90 · 3m12s
-check    ✓ PASS · 52/52 · 37 uncovered · 3m12s
-generate ✓ PASS · 90 files · 3m12s
-verify   ✓ PASS · 88/90 · 12.4s
-check    ⚠ WARNING · missing 1 · 1m02s
-verify   ⚠ WARNING · missing 1 · added 1 · 0.0s
-verify   ✗ FAIL · exit 2 · 3m12s
-generate ✗ FAIL · exit 1 · 0.0s
+check    PASS 90/90, 3m12s
+check    PASS 52/52, 37 uncovered, 3m12s
+generate PASS 90 files, 3m12s
+verify   PASS 88/90, 12.4s
+check    WARNING missing 1, 1m02s
+verify   WARNING missing 1, added 1, 0.0s
+verify   FAIL exit 2, 3m12s
+generate FAIL exit 1, 0.0s
 ```
 
-- `check` / `verify` 的数字是 `pass/total`; `generate` 是 `N files`; check 有未覆盖条目时追加 ` · N uncovered`
-- 结论来自 verdict 而不是退出码: 只有 missing / added 时退出码同为 1, 但状态行是 `⚠ WARNING`, 不是 `✗ FAIL`
+- `check` / `verify` 的数字是 `pass/total`; `generate` 是 `N files`; check 有未覆盖条目时追加 `, N uncovered`
+- 结论来自 verdict 而不是退出码: 只有 missing / added 时退出码同为 1, 但状态行是 `WARNING`, 不是 `FAIL`
 - WARNING 只列缺失与多余 (check 另列 uncovered) 的具体数, 数字位不再重复 pass/total
 - FAIL 列退出码; 守卫拒绝与硬错误走 `ERROR` 行, **不打状态行**
 
@@ -67,25 +68,25 @@ generate ✗ FAIL · exit 1 · 0.0s
 批量模式每个模型跑完打一行完成行, 序号右对齐两位, 形态 `[ n] <path>  <status>`:
 
 ```txt
-[ 1] /data/models/deepseek-ai/A  ✓ verify PASS
-[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2)
-[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING
-[ 4] /data/models/deepseek-ai/D  ✗ error
+[ 1] /data/models/deepseek-ai/A  verify PASS
+[ 2] /data/models/deepseek-ai/B  verify FAIL (exit 2)
+[ 3] /data/models/deepseek-ai/C  verify WARNING
+[ 4] /data/models/deepseek-ai/D  error
 ```
 
-全部跑完打总表, 表头 `──── Summary ────`, 每模型一行, 与完成行同列再加 `· exit <code>`:
+全部跑完打总表, 表头 `== Summary ==`, 每模型一行, 与完成行同列再加 `, exit <code>`:
 
 ```txt
-──── Summary ────
-[ 1] /data/models/deepseek-ai/A  ✓ verify PASS · exit 0
-[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2) · exit 2
-[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING · exit 1
-[ 4] /data/models/deepseek-ai/D  ✗ error · exit 3
+== Summary ==
+[ 1] /data/models/deepseek-ai/A  verify PASS, exit 0
+[ 2] /data/models/deepseek-ai/B  verify FAIL (exit 2), exit 2
+[ 3] /data/models/deepseek-ai/C  verify WARNING, exit 1
+[ 4] /data/models/deepseek-ai/D  error, exit 3
 ```
 
-- 每步的图标与结论同样按 verdict, 不是按退出码: `⚠ verify WARNING` 与 `✗ verify FAIL(2)` 区分开
-- 管道跑多步时, `<status>` 用竖线串联各步结果: `✓ generate PASS | ✓ verify PASS`
-- 硬错误在总表里的形态: 子命令批量记 `✗ <步> error`, 管道形态 (labels 为空) 记 `✗ error`, 原因在 `ERROR` 行
+- 每步的结论同样按 verdict, 不是按退出码: `verify WARNING` 与 `verify FAIL (exit 2)` 区分开
+- 管道跑多步时, `<status>` 用竖线串联各步结果: `generate PASS | verify PASS`
+- 硬错误在总表里的形态: 子命令批量记 `<步> error`, 管道形态 (labels 为空) 记 `error`, 原因在 `ERROR` 行
 - 退出码是各模型取最差 (0 < 1 < 2 < 3), 命令级错误 (解析/用法) 在循环前中止, 不产完成行与总表
 
 ## 进度行
@@ -93,13 +94,13 @@ generate ✗ FAIL · exit 1 · 0.0s
 只在 stderr 是终端时绘制, 用 `\r` 原地覆盖, 重定向后完全消失; 格式:
 
 ```txt
-⏳ 12/90 files · 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s · 8 workers
+running 12/90 files, 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s, 8 workers
 ```
 
 - `<done>/<total> files` 已判文件数; `<a>/<b> GB (<pct>)` 已读字节与百分比
 - `R.RR GB/s` 与 `ETA <t>` 只在速率 > 0 时给出 (起步窗口速率不稳, 不算 ETA)
 - 末尾 `<n> workers` 是当前实际在并发读取的线程数
-- 批量/管道模式行首带模型上下文 `<path>·<step> `, 一眼看出在哪个模型哪一步
+- 批量/管道模式行首带模型上下文 `<path> [<step>] `, 一眼看出在哪个模型哪一步
 
 ## 耗时格式
 
@@ -140,7 +141,7 @@ Failed: 0
 State:  /data/models/deepseek-ai/DeepSeek-V4.1-Flash/.iCheck/anchor/anchor_index.json
 
 Result: PASS
-verify ✓ PASS · 90/90 · 3m12s
+verify PASS 90/90, 3m12s
 ```
 
 批量 (stdout 非 pass 行 + 各模型摘要块, stderr 完成行与总表):
@@ -161,23 +162,23 @@ Passed: 89
 Failed: 1
 Result: FAIL
 
-[ 1] /data/models/deepseek-ai/A  ✓ verify PASS
-[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2)
+[ 1] /data/models/deepseek-ai/A  verify PASS
+[ 2] /data/models/deepseek-ai/B  verify FAIL (exit 2)
 ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not found, run generate first
-[ 3] /data/models/deepseek-ai/C  ✗ error
+[ 3] /data/models/deepseek-ai/C  error
 
-──── Summary ────
-[ 1] /data/models/deepseek-ai/A  ✓ verify PASS · exit 0
-[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2) · exit 2
-[ 3] /data/models/deepseek-ai/C  ✗ error · exit 3
+== Summary ==
+[ 1] /data/models/deepseek-ai/A  verify PASS, exit 0
+[ 2] /data/models/deepseek-ai/B  verify FAIL (exit 2), exit 2
+[ 3] /data/models/deepseek-ai/C  error, exit 3
 ```
 
 管道 (单模型三步, 步级竖线串联):
 
 ```txt
 $ icheck -cgv /data/models/deepseek-ai/DeepSeek-V4.1-Flash --source ms
-[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  ✓ check PASS | ✓ generate PASS | ✓ verify PASS
+[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  check PASS | generate PASS | verify PASS
 
-──── Summary ────
-[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  ✓ check PASS | ✓ generate PASS | ✓ verify PASS · exit 0
+== Summary ==
+[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  check PASS | generate PASS | verify PASS, exit 0
 ```
