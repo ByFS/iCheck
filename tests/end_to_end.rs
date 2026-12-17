@@ -698,8 +698,8 @@ fn multiple_directories_run_the_pipeline_each() {
     assert!(!out.contains("[PASS]"), "batch mode drops pass rows: {out}");
     // 总表在 stderr: 每模型一行
     assert!(err.contains("──── Summary ────"), "{err}");
-    assert!(err.contains("✓ generate pass"), "{err}");
-    assert!(err.contains("✓ verify pass"), "{err}");
+    assert!(err.contains("✓ generate PASS"), "{err}");
+    assert!(err.contains("✓ verify PASS"), "{err}");
     assert!(anchor_exists(&a) && anchor_exists(&b));
 }
 
@@ -905,7 +905,7 @@ fn batch_mode_keeps_only_the_failing_rows() {
         "{err}"
     );
     assert!(err.contains("──── Summary ────"), "{err}");
-    assert!(err.contains("✗ verify fail(2)"), "{err}");
+    assert!(err.contains("✗ verify FAIL(2)"), "{err}");
 }
 
 /// --info 恢复批量模式下的全量 INFO 行
@@ -955,7 +955,7 @@ fn batch_completion_lines_carry_index_icon_and_duration() {
     assert_eq!(code(&o), 0, "{}", stdout(&o));
     // 完成行: [ n] path  ✓ verify pass, 无耗时字段不行 (离线跑得快, 0.0s 也是字段)
     assert!(err.contains("[ 1] "), "{err}");
-    assert!(err.contains("✓ verify pass"), "{err}");
+    assert!(err.contains("✓ verify PASS"), "{err}");
     // 总表分隔线
     assert!(err.contains("──── Summary ────"), "{err}");
     // 总表行带 exit 码
@@ -1019,18 +1019,34 @@ fn serve_manifest(json: &str) -> (u16, std::thread::JoinHandle<()>) {
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let body = json.to_string();
     let handle = std::thread::spawn(move || {
-        let (mut sock, _) = listener.accept().expect("no request reached the mock");
-        let mut buf = [0u8; 4096];
-        let _ = sock.read(&mut buf);
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = sock.write_all(resp.as_bytes());
+        // 客户端可能在触网前就退出 (用法错误), 等不到请求也不能把测试挂死
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match listener.accept() {
+                Ok((mut sock, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes());
+                    return;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() > deadline {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => return,
+            }
+        }
     });
     (port, handle)
 }
@@ -1078,9 +1094,160 @@ fn check_lists_uncovered_files_without_failing() {
     assert_eq!(summary(&report, "Passed").as_deref(), Some("1"), "{report}");
     assert_eq!(summary(&report, "Uncovered").as_deref(), Some("1"), "{report}");
     assert_eq!(summary(&report, "Failed").as_deref(), Some("0"), "{report}");
+    // 状态行给出覆盖范围: 通过/参与判定 以及未覆盖数
+    assert!(
+        stderr(&out).contains("check ✓ PASS · 1/1 · 1 uncovered · "),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(
         summary(&report, "Result").as_deref(),
         Some("PASS"),
         "uncovered alone must not change the verdict:\n{report}"
     );
+}
+
+/// 只有 missing 时结论是 WARNING: 状态行不能写成 FAIL, 退出码仍是 1
+#[test]
+fn check_status_line_reports_warning_for_missing_only() {
+    let root = scratch("warning-check");
+    let manifest = format!(
+        r#"{{"siblings":[{{"rfilename":"gone.bin","size":5,"lfs":{{"sha256":"{}","size":5}}}}]}}"#,
+        "1".repeat(64)
+    );
+    let (port, server) = serve_manifest(&manifest);
+    let out = Command::new(BIN)
+        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let report = stdout(&out);
+    let err = stderr(&out);
+    assert_eq!(code(&out), 1, "{report}{err}");
+    assert_eq!(summary(&report, "Result").as_deref(), Some("WARNING"), "{report}");
+    assert!(
+        err.contains("check ⚠ WARNING · missing 1 · "),
+        "status line must follow the verdict, not the exit code:\n{err}"
+    );
+}
+
+/// 批量完成行同样标 WARNING, 不是 fail(1)
+#[test]
+fn batch_rows_report_warning_for_missing_only() {
+    let a = model("warn-batch-a", None);
+    let b = model("warn-batch-b", None);
+    for root in [&a, &b] {
+        assert_eq!(code(&run(&["generate", root.to_str().unwrap()])), 0);
+    }
+    std::fs::remove_file(a.join("a.bin")).unwrap();
+    std::fs::remove_file(b.join("a.bin")).unwrap();
+
+    let out = run(&["verify", a.to_str().unwrap(), b.to_str().unwrap()]);
+    let err = stderr(&out);
+    assert_eq!(code(&out), 1, "{}{err}", stdout(&out));
+    assert!(
+        err.contains("⚠ verify WARNING"),
+        "batch rows must show the verdict:\n{err}"
+    );
+    assert!(!err.contains("fail(1)"), "warning is not a failure:\n{err}");
+}
+
+/// 同一目录重复给出只跑一次 (去重), --model 的显式 ID 不再靠位置参数猜
+#[test]
+fn duplicate_roots_run_once_and_model_option_is_unambiguous() {
+    let root = scratch("dedupe-run");
+    put(&root, "weights.bin", b"w\n");
+    let manifest = format!(
+        r#"{{"siblings":[{{"rfilename":"weights.bin","size":2,"lfs":{{"sha256":"{}","size":2}}}}]}}"#,
+        sha256_hex(b"w\n")
+    );
+    let (port, server) = serve_manifest(&manifest);
+    let path = root.to_str().unwrap().to_string();
+    let out = Command::new(BIN)
+        .args(["check", &path, &path, "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let report = stdout(&out);
+    assert_eq!(code(&out), 0, "{report}{}", stderr(&out));
+    assert_eq!(
+        report.matches("Result:").count(),
+        1,
+        "the same directory must run once:\n{report}"
+    );
+}
+
+/// 老式位置参数模型 ID 仍可用, 但打一次弃用警告; --model 不打
+#[test]
+fn legacy_positional_model_id_warns_and_model_option_does_not() {
+    let root = scratch("legacy-model");
+    put(&root, "weights.bin", b"w\n");
+    let modern_root = scratch("modern-model");
+    put(&modern_root, "weights.bin", b"w\n");
+    let manifest = format!(
+        r#"{{"siblings":[{{"rfilename":"weights.bin","size":2,"lfs":{{"sha256":"{}","size":2}}}}]}}"#,
+        sha256_hex(b"w\n")
+    );
+    let path = root.to_str().unwrap().to_string();
+
+    let (port, server) = serve_manifest(&manifest);
+    let legacy = Command::new(BIN)
+        .args(["check", &path, "demo/tiny", "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+    assert_eq!(code(&legacy), 0, "{}{}", stdout(&legacy), stderr(&legacy));
+    assert!(
+        stderr(&legacy).contains("the positional model id is deprecated"),
+        "{}",
+        stderr(&legacy)
+    );
+
+    let (port, server) = serve_manifest(&manifest);
+    let modern = Command::new(BIN)
+        .args([
+            "check",
+            modern_root.to_str().unwrap(),
+            "--model",
+            "demo/tiny",
+            "--source",
+            "hf",
+        ])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+    assert_eq!(code(&modern), 0, "{}{}", stdout(&modern), stderr(&modern));
+    assert!(!stderr(&modern).contains("deprecated"), "{}", stderr(&modern));
+}
+
+/// --model 只配单个目录; 与老式位置 ID 同时给是用法错误
+#[test]
+fn model_option_rejects_multiple_roots_and_double_giving() {
+    let a = scratch("model-guard-a");
+    let b = scratch("model-guard-b");
+    let out = run(&[
+        "check",
+        a.to_str().unwrap(),
+        b.to_str().unwrap(),
+        "--model",
+        "demo/tiny",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(stderr(&out).contains("single directory"), "{}", stderr(&out));
+
+    let out = run(&[
+        "check",
+        a.to_str().unwrap(),
+        "demo/tiny",
+        "--model",
+        "demo/tiny",
+    ]);
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    assert!(stderr(&out).contains("not both"), "{}", stderr(&out));
 }

@@ -15,7 +15,7 @@ command
 
 命令名有首字母别名: `c` = check, `g` = generate, `v` = verify
 
-省略 `<dir>` 时用当前目录, 并向上找最近的含 `.iCheck` 的目录; `check` 的模型 ID 按优先级解析: 显式参数 > `.iCheck/official/official_hash.json` 里的记录 > 路径最后两级推导 (`/data/models/deepseek-ai/DeepSeek-V4.1-Flash` 推出 `deepseek-ai/DeepSeek-V4.1-Flash`), 路径不足两级时报错要求给完整路径或显式 ID
+省略 `<dir>` 时用当前目录, 并向上找最近的含 `.iCheck` 的目录; `check` 的模型 ID 按优先级解析: `--model` > `.iCheck/official/official_hash.json` 里的记录 > 路径最后两级推导 (`/data/models/deepseek-ai/DeepSeek-V4.1-Flash` 推出 `deepseek-ai/DeepSeek-V4.1-Flash`), 路径不足两级时报错要求给完整路径或 `--model`
 
 ### 组合标志与多模型
 
@@ -46,7 +46,7 @@ INFO: Root: /data/models/deepseek-ai/DeepSeek-V4.1-Flash
 ...
 ```
 
-第二个位置参数不是目录且形如 `author/model` 时按老式显式模型 ID 处理, 只在单目录时有意义, 多目录同时给显式 ID 会直接报用法错误; 既不是目录也不像 ID 的参数同样报错
+模型 ID 用 `--model <author>/<model>` 显式给出, 只配单个目录 (多目录同时给 `--model` 报用法错误); 老式的第二位置参数写法仍然可用, 但会打一条弃用警告, 与 `--model` 同时给出直接报错; 既不是目录也不像 ID 的参数同样报错。同一个目录在位置参数里重复出现时按一次算
 
 ### 排除清单
 
@@ -98,7 +98,7 @@ WARN: 2 files are excluded by the exclude list, they are not in the baseline
 结果块与摘要是报告, `INFO` / `WARN` / `ERROR` / `DEBUG` 与进度行是日志
 
 ```bash
-./icheck check <dir> <author>/<model> --source ms > report.txt 2> run.log
+./icheck check <dir> --model <author>/<model> --source ms > report.txt 2> run.log
 ```
 
 - `report.txt` 只有报告, 可以直接贴工单, 两次运行的输出也能直接 diff
@@ -121,21 +121,23 @@ WARN: 2 files are excluded by the exclude list, they are not in the baseline
 
 - stdout 省略 `[PASS]` 行, 每模型只留非 pass 行与摘要块; `FAIL` / `MISSING` / `ADDED` 等照常成行
 - stderr 关掉普通 `INFO`, 只留 `WARN` / `ERROR` 与结构行; `--info` 恢复全量 `INFO`, `--debug` 隐含它 (恢复的只是 INFO 行, `[PASS]` 省略与完成行/总表不回退)
-- 每模型跑完打一行完成行 `[ n] <path>  <status>`, 序号右对齐两位; 全部跑完打 `──── Summary ────` 总表, 每模型一行, 同列再加 ` · exit <code>`; 管道多步时 `<status>` 用竖线串联 (`✓ generate pass | ✓ verify pass`)
+- 每模型跑完打一行完成行 `[ n] <path>  <status>`, 序号右对齐两位; 全部跑完打 `──── Summary ────` 总表, 每模型一行, 同列再加 ` · exit <code>`; 管道多步时 `<status>` 用竖线串联 (`✓ generate PASS | ✓ verify PASS`); 结论按 verdict 显示, 只有缺失/多余时是 `⚠ verify WARNING`, 内容不符才是 `✗ verify FAIL(2)`
 - 守卫拒绝与硬错误只保留 `ERROR` 行, 不打状态行; 批量下硬错误在总表记 `✗ error` (子命令形态 `✗ <步> error`)
 
 ```bash
-# 模拟数据: 两个正常模型加一个没锚点的, 批量巡检
-./icheck -v /data/models/deepseek-ai/A /data/models/deepseek-ai/B /data/models/deepseek-ai/C
-[ 1] /data/models/deepseek-ai/A  ✓ verify pass
-[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2)
-ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not found, run generate first
-[ 3] /data/models/deepseek-ai/C  ✗ error
+# 模拟数据: 两个正常模型, 一个缺文件 (WARNING), 一个没锚点 (硬错误)
+./icheck -v /data/models/deepseek-ai/A /data/models/deepseek-ai/B /data/models/deepseek-ai/C /data/models/deepseek-ai/D
+[ 1] /data/models/deepseek-ai/A  ✓ verify PASS
+[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2)
+[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING
+ERROR: bad data: /data/models/deepseek-ai/D/.iCheck/anchor/anchor_index.json not found, run generate first
+[ 4] /data/models/deepseek-ai/D  ✗ error
 
 ──── Summary ────
-[ 1] /data/models/deepseek-ai/A  ✓ verify pass · exit 0
-[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2) · exit 2
-[ 3] /data/models/deepseek-ai/C  ✗ error · exit 3
+[ 1] /data/models/deepseek-ai/A  ✓ verify PASS · exit 0
+[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2) · exit 2
+[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING · exit 1
+[ 4] /data/models/deepseek-ai/D  ✗ error · exit 3
 ```
 
 整体退出码仍是各模型取最差; 报告与日志双流契约不变, 精简只是少打行, 贴工单时 stdout 依然自洽
@@ -186,7 +188,7 @@ ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not
 `check` 命令请求上游清单并在模型目录中生成官方 Hash, 然后逐个校验本地文件
 
 ```bash
-./icheck check [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f | --force]
+./icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f | --force]
 ```
 
 source

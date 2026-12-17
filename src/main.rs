@@ -98,12 +98,9 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
 
     match command {
         "check" => {
-            let (positional, revision, source, force) = check_args(&args[1..])?;
-            let r = cli::classify_positionals(&positional)?;
-            // 老式显式 ID 只在单模型时有意义
-            if r.roots.len() > 1 && r.model_id.is_some() {
-                return Err(Error::Usage(too_many_args(&positional)));
-            }
+            let parsed = check_args(&args[1..])?;
+            let r = cli::classify_positionals(&parsed.positional)?;
+            let model = model_argument(&parsed, &r)?;
             // 多模型 = 批量: 精简输出 + 分隔线 + 总表; 单模型保持现状
             let batch = r.roots.len() > 1;
             let mut b = BatchRun::new();
@@ -115,23 +112,23 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                 if batch {
                     b.begin_model(root, "check");
                 }
-                let code = match run_check_one(
+                let (code, verdict) = match run_check_one(
                     root,
-                    r.model_id.as_deref(),
-                    revision.as_deref(),
-                    source,
-                    force,
+                    model.as_deref(),
+                    parsed.revision.as_deref(),
+                    parsed.source,
+                    parsed.force,
                 ) {
-                    Ok(code) => code,
+                    Ok(v) => v,
                     // 单模型的硬错误 (无记录且推导失败 / 上游 404 / 记录损坏):
                     // 打印后按退出码 3 计, 不拖死其他模型
                     Err(e) => {
                         crate::error!("{e}");
-                        ExitCode::from(3)
+                        (ExitCode::from(3), report::Verdict::Fail)
                     }
                 };
                 if batch {
-                    b.done_model(root, step_label("check", code), code);
+                    b.done_model(root, step_label("check", code, verdict), code);
                 }
                 worst = worst_of(worst, code);
             }
@@ -153,16 +150,16 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                 if batch {
                     b.begin_model(root, "generate");
                 }
-                let code = match run_generate_one(root, force) {
-                    Ok(code) => code,
+                let (code, verdict) = match run_generate_one(root, force) {
+                    Ok(v) => v,
                     // 单模型的硬错误: 打印后按退出码 3 计, 不拖死其他模型
                     Err(e) => {
                         crate::error!("{e}");
-                        ExitCode::from(3)
+                        (ExitCode::from(3), report::Verdict::Fail)
                     }
                 };
                 if batch {
-                    b.done_model(root, step_label("generate", code), code);
+                    b.done_model(root, step_label("generate", code, verdict), code);
                 }
                 worst = worst_of(worst, code);
             }
@@ -184,17 +181,17 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
                 if batch {
                     b.begin_model(root, "verify");
                 }
-                let code = match run_verify_one(root) {
-                    Ok(code) => code,
+                let (code, verdict) = match run_verify_one(root) {
+                    Ok(v) => v,
                     // 单模型的硬错误 (无锚点 / 记录损坏): 打印后按退出码 3 计,
                     // 不拖死其他模型
                     Err(e) => {
                         crate::error!("{e}");
-                        ExitCode::from(3)
+                        (ExitCode::from(3), report::Verdict::Fail)
                     }
                 };
                 if batch {
-                    b.done_model(root, step_label("verify", code), code);
+                    b.done_model(root, step_label("verify", code, verdict), code);
                 }
                 worst = worst_of(worst, code);
             }
@@ -269,12 +266,17 @@ impl BatchRun {
     }
 }
 
-/// 一步的结果文案, 完成行/总表共用: 图标 | 步 | 结果
-fn step_label(step: &str, code: ExitCode) -> String {
-    match rank_of(code) {
-        0 => format!("✓ {step} pass"),
-        3 => format!("✗ {step} error"),
-        n => format!("✗ {step} fail({n})"),
+/// 一步的结果文案, 完成行/总表共用: 图标 | 步 | 结论
+///
+/// 结论与退出码分开: 仅集合级差异时退出 1 但结论是 WARNING, 不是 FAIL
+fn step_label(step: &str, code: ExitCode, verdict: report::Verdict) -> String {
+    if rank_of(code) == 3 {
+        return format!("✗ {step} error");
+    }
+    match verdict {
+        report::Verdict::Pass => format!("✓ {step} PASS"),
+        report::Verdict::Warning => format!("⚠ {step} WARNING"),
+        report::Verdict::Fail => format!("✗ {step} FAIL({})", rank_of(code)),
     }
 }
 
@@ -284,62 +286,102 @@ fn run_check_one(
     revision: Option<&str>,
     source: Option<Platform>,
     force: bool,
-) -> Result<ExitCode> {
+) -> Result<(ExitCode, report::Verdict)> {
     let (model_id, platform) = cli::resolve_check(root, model_given, source)?;
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = check::run(root, platform, &model_id, revision, force)?;
     let code = finish(outcome.non_pass, outcome.hash_mismatch);
+    // 缺失不算失败, 它是集合不完整: FAIL 与 WARNING 都可能退出 1,
+    // 结论必须从计数重新判, 不能只看退出码
+    let verdict = report::verdict_of(outcome.non_pass - outcome.missing, outcome.missing, 0);
+    let mut numbers = format!("{}/{}", outcome.files_pass, outcome.files_total);
+    if outcome.uncovered > 0 {
+        numbers.push_str(&format!(" · {} uncovered", outcome.uncovered));
+    }
     // 单命令末尾状态行 (批量模式的行由 BatchRun 打)
-    status_line("check", &outcome_status(&code)
-        .replace("{n}", &format!("{}/{}", outcome.files_pass, outcome.files_total))
-        .replace("{t}", &log::fmt_duration(outcome.elapsed)));
-    Ok(code)
+    status_line(
+        "check",
+        &status_detail(verdict, code, &numbers, outcome.missing, 0, outcome.uncovered, outcome.elapsed),
+    );
+    Ok((code, verdict))
 }
 
-fn run_generate_one(root: &std::path::Path, force: bool) -> Result<ExitCode> {
+fn run_generate_one(
+    root: &std::path::Path,
+    force: bool,
+) -> Result<(ExitCode, report::Verdict)> {
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = generate::run(root, force)?;
     let code = finish(outcome.non_pass, 0);
-    status_line("generate", &outcome_status(&code)
-        .replace("{n}", &format!("{} files", outcome.files_anchored))
-        .replace("{t}", &log::fmt_duration(outcome.elapsed)));
-    Ok(code)
+    let verdict = if outcome.non_pass == 0 {
+        report::Verdict::Pass
+    } else {
+        report::Verdict::Fail
+    };
+    let numbers = format!("{} files", outcome.files_anchored);
+    status_line(
+        "generate",
+        &status_detail(verdict, code, &numbers, 0, 0, 0, outcome.elapsed),
+    );
+    Ok((code, verdict))
 }
 
-fn run_verify_one(root: &std::path::Path) -> Result<ExitCode> {
+fn run_verify_one(root: &std::path::Path) -> Result<(ExitCode, report::Verdict)> {
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = verify::run(root)?;
     let code = finish(outcome.non_pass, outcome.hash_mismatch);
-    // WARNING 是"集合不完整": 细节列缺失与多余, 数字位仍是被验过的文件比
-    let detail = if rank_of(code) == 1 && outcome.hash_mismatch == 0 {
-        let mut parts = Vec::new();
-        if outcome.missing > 0 {
-            parts.push(format!("missing {}", outcome.missing));
-        }
-        if outcome.added > 0 {
-            parts.push(format!("added {}", outcome.added));
-        }
-        format!("⚠ WARNING · {} · {}", parts.join(" · "), log::fmt_duration(outcome.elapsed))
-    } else {
-        outcome_status(&code)
-            .replace("{n}", &format!("{}/{}", outcome.files_pass, outcome.files_total))
-            .replace("{t}", &log::fmt_duration(outcome.elapsed))
-    };
-    status_line("verify", &detail);
-    Ok(code)
+    // added 与 missing 一样是集合级差异, 都不进 Failed, 所以判 FAIL 的不是它们
+    let failed = outcome.non_pass - outcome.missing - outcome.added;
+    let verdict = report::verdict_of(failed, outcome.missing, outcome.added);
+    let numbers = format!("{}/{}", outcome.files_pass, outcome.files_total);
+    status_line(
+        "verify",
+        &status_detail(
+            verdict,
+            code,
+            &numbers,
+            outcome.missing,
+            outcome.added,
+            0,
+            outcome.elapsed,
+        ),
+    );
+    Ok((code, verdict))
 }
 
-/// 状态行的结果段模板: {n} 数字位, {t} 耗时位
+/// 状态行的结果段: 图标 | 结论 | 数字 | 细节 | 耗时
 ///
-/// WARNING 带缺失/多余的细节, FAIL 带退出码, 守卫/硬错误的耗时为 0s
-fn outcome_status(code: &ExitCode) -> String {
-    match rank_of(*code) {
-        0 => "✓ PASS · {n} · {t}".to_string(),
-        3 => "✗ error".to_string(),
-        n => format!("✗ FAIL · exit {n} · {{t}}"),
+/// 结论来自 verdict 而不是退出码: WARNING (集合不完整) 与 FAIL (内容损坏)
+/// 都可能退出 1, 只看退出码会把 WARNING 标成 FAIL
+fn status_detail(
+    verdict: report::Verdict,
+    code: ExitCode,
+    numbers: &str,
+    missing: usize,
+    added: usize,
+    uncovered: usize,
+    elapsed: std::time::Duration,
+) -> String {
+    let t = log::fmt_duration(elapsed);
+    match verdict {
+        report::Verdict::Pass => format!("✓ PASS · {numbers} · {t}"),
+        report::Verdict::Warning => {
+            let mut parts = Vec::new();
+            if missing > 0 {
+                parts.push(format!("missing {missing}"));
+            }
+            if added > 0 {
+                parts.push(format!("added {added}"));
+            }
+            if uncovered > 0 {
+                parts.push(format!("{uncovered} uncovered"));
+            }
+            format!("⚠ WARNING · {} · {t}", parts.join(" · "))
+        }
+        report::Verdict::Fail => format!("✗ FAIL · exit {} · {t}", rank_of(code)),
     }
 }
 
@@ -406,13 +448,10 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     // 位置参数按要跑的步语义解析出根列表: check 在场时整行归 check 的形状
     // (目录们 + 可选老式 ID), 否则目录们
     let (roots, model_id) = if plan.check {
-        let (positional, _revision, _source, _force) = check_args(&plan.rest)?;
-        let r = cli::classify_positionals(&positional)?;
-        // 老式显式 ID 只在单模型时有意义
-        if r.roots.len() > 1 && r.model_id.is_some() {
-            return Err(Error::Usage(too_many_args(&positional)));
-        }
-        (r.roots, r.model_id)
+        let parsed = check_args(&plan.rest)?;
+        let r = cli::classify_positionals(&parsed.positional)?;
+        let model = model_argument(&parsed, &r)?;
+        (r.roots, model)
     } else if plan.generate {
         let (positional, _) = path_and_flags(&plan.rest, "generate", true)?;
         let r = cli::classify_positionals(&positional)?;
@@ -475,32 +514,38 @@ fn run_pipeline_one(
     if plan.check {
         // check 步: --source/--revision 与显式 ID 从 rest 里再解一次,
         // 传给本模型的 check (多模型时只有路径属于各自的模型)
-        let (_, revision, source, force) = check_args(&plan.rest)?;
-        let code = run_check_one(root, model_id, revision.as_deref(), source, force)?;
-        labels.push(step_label("check", code));
+        let parsed = check_args(&plan.rest)?;
+        let (code, verdict) = run_check_one(
+            root,
+            model_id,
+            parsed.revision.as_deref(),
+            parsed.source,
+            parsed.force,
+        )?;
+        labels.push(step_label("check", code, verdict));
         if code != ExitCode::SUCCESS {
             return Ok((code, labels));
         }
         // generate 顺路: 复用 root 与 force; verify 收尾
         if plan.generate {
-            let code = run_generate_one(root, force)?;
-            labels.push(step_label("generate", code));
+            let (code, verdict) = run_generate_one(root, parsed.force)?;
+            labels.push(step_label("generate", code, verdict));
             if code != ExitCode::SUCCESS {
                 return Ok((code, labels));
             }
         }
     } else if plan.generate {
         let force = plan_force(&plan.rest);
-        let code = run_generate_one(root, force)?;
-        labels.push(step_label("generate", code));
+        let (code, verdict) = run_generate_one(root, force)?;
+        labels.push(step_label("generate", code, verdict));
         if code != ExitCode::SUCCESS {
             return Ok((code, labels));
         }
     }
 
     if plan.verify {
-        let code = run_verify_one(root)?;
-        labels.push(step_label("verify", code));
+        let (code, verdict) = run_verify_one(root)?;
+        labels.push(step_label("verify", code, verdict));
         return Ok((code, labels));
     }
 
@@ -588,11 +633,12 @@ const OPTIONS: [&str; 9] = [
 /// 来源名, 打错时用来提示
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
 /// 只在某个命令下有意义的选项, 用错了就直接说清它属于谁
-const COMMAND_ONLY: [(&str, &str); 4] = [
+const COMMAND_ONLY: [(&str, &str); 5] = [
     ("-f", "check and generate"),
     ("--force", "check and generate"),
     ("--revision", "check"),
     ("--source", "check"),
+    ("--model", "check"),
 ];
 const HELP_HINT: &str = "run `icheck --help` for usage";
 
@@ -711,17 +757,26 @@ fn path_and_flags(
     Ok((positional, force))
 }
 
-/// check 最多收两个位置参数(路径 / 模型 ID), 外加 --source、--revision 与 --force
+/// check 的位置参数 (都是目录) 与选项
 ///
-/// 来源改成选项而不是位置参数: 路径与模型 ID 都能省掉之后, "第一个位置参数到底是
-/// 路径还是来源"就说不清了
-type CheckArgs = (Vec<String>, Option<String>, Option<Platform>, bool);
+/// 模型 ID 走 --model; 老式的第二位置参数仍接受, 但打弃用警告
+#[derive(Debug)]
+struct CheckArgs {
+    positional: Vec<String>,
+    revision: Option<String>,
+    source: Option<Platform>,
+    model: Option<String>,
+    force: bool,
+}
 
 fn check_args(args: &[String]) -> Result<CheckArgs> {
-    let mut positional = Vec::new();
-    let mut revision = None;
-    let mut source = None;
-    let mut force = false;
+    let mut parsed = CheckArgs {
+        positional: Vec::new(),
+        revision: None,
+        source: None,
+        model: None,
+        force: false,
+    };
     let mut it = args.iter();
 
     while let Some(a) = it.next() {
@@ -730,30 +785,70 @@ fn check_args(args: &[String]) -> Result<CheckArgs> {
                 let v = it
                     .next()
                     .ok_or_else(|| Error::Usage("--revision requires a value".to_string()))?;
-                revision = Some(v.clone());
+                parsed.revision = Some(v.clone());
             }
             "--source" => {
                 let v = it
                     .next()
                     .ok_or_else(|| Error::Usage("--source requires a value".to_string()))?;
-                source = Some(Platform::parse(v).ok_or_else(|| unknown_source(v))?);
+                parsed.source = Some(Platform::parse(v).ok_or_else(|| unknown_source(v))?);
             }
-            "-f" | "--force" => force = true,
+            "--model" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| Error::Usage("--model requires a value".to_string()))?;
+                if !cli::looks_like_model_id(v) {
+                    return Err(Error::Usage(format!(
+                        "--model wants <author>/<model>, got {v}"
+                    )));
+                }
+                parsed.model = Some(v.clone());
+            }
+            "-f" | "--force" => parsed.force = true,
             // 选项跟在位置参数后面时最容易打错, 不能默默当成路径收下
             other if other.starts_with('-') => return Err(unknown_option("check", other)),
-            other => positional.push(other.to_string()),
+            other => parsed.positional.push(other.to_string()),
         }
     }
-    Ok((positional, revision, source, force))
+    Ok(parsed)
+}
+
+/// 选出本轮的模型 ID: --model 优先, 老式位置参数次之, 都没有交给记录/路径推导
+///
+/// 两个都给是用法错误: 两种写法叠在一起只会让人猜哪个生效;
+/// 老式位置参数打一次弃用警告 (不按模型重复打)
+fn model_argument(parsed: &CheckArgs, r: &cli::ClassifyResult) -> Result<Option<String>> {
+    if parsed.model.is_some() && r.model_from_positional {
+        return Err(Error::Usage(
+            "give the model id once: --model or the bare positional form, not both".to_string(),
+        ));
+    }
+    if let Some(id) = &parsed.model {
+        if r.roots.len() > 1 {
+            return Err(Error::Usage(format!(
+                "--model applies to a single directory, got {} of them",
+                r.roots.len()
+            )));
+        }
+        return Ok(Some(id.clone()));
+    }
+    if r.model_from_positional {
+        if r.roots.len() > 1 {
+            return Err(Error::Usage(too_many_args(&parsed.positional)));
+        }
+        crate::warn!("the positional model id is deprecated, use --model <id> instead");
+        return Ok(r.model_id.clone());
+    }
+    Ok(None)
 }
 
 fn print_help() {
     println!("iCheck - AI model integrity checker");
     println!();
     println!("Usage:");
-    println!("  icheck -cgv [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f]");
+    println!("  icheck -cgv [<dir>...] [--model <id>] [--source <name>] [--revision <rev>] [-f]");
     println!("  icheck --check --generate --verify [<dir>...] ...");
-    println!("  icheck check [<dir>...] [<author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
+    println!("  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
     println!("  icheck generate [<dir>...] [-f|--force]");
     println!("  icheck verify [<dir>...]");
     println!();
@@ -761,7 +856,7 @@ fn print_help() {
     println!("  <dir>             one or more model directories; without any the current directory");
     println!("                    is used, or the nearest parent holding .iCheck. the model id for");
     println!("                    check comes from the record, else from the last two path parts");
-    println!("  <author>/<model>  an explicit model id (single directory only), overriding the record");
+    println!("  --model <id>      an explicit <author>/<model> (single directory only), overriding the record");
     println!("  --source          the platform recorded there, else ms");
     println!();
     println!("Steps (run in this order no matter how you write them):");
@@ -785,6 +880,8 @@ fn print_help() {
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
     println!("  --info          show all INFO lines (batch and pipeline modes trim them by default)");
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
+    println!("  --model <id>    check: explicit <author>/<model>, overriding the record; the");
+    println!("                  bare positional form still works but is deprecated");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
     println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");
