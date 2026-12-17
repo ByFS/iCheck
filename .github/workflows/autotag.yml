@@ -29,6 +29,15 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # 预发布 (带 -alpha/-beta/-rc 后缀) 是显式里程碑, 只允许手动 dispatch 发布,
+          # 日常批次不生成 tag, 否则 Releases 页会被内部构建淹没
+          if [[ "$VERSION" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::version $VERSION is a prerelease, skipping autotag (use workflow_dispatch)"
+            exit 0
+          fi
+          echo "prerelease=false" >> "$GITHUB_OUTPUT"
           if git ls-remote --tags origin "refs/tags/v$VERSION" | grep -q .; then
             echo "new=false" >> "$GITHUB_OUTPUT"
           else
