@@ -67,6 +67,7 @@ fn parse(body: &str) -> Result<Manifest> {
 
     let raw = repo.siblings.len();
     let mut entries = Vec::new();
+    let mut uncovered_names = Vec::new();
     let mut no_hash = 0usize;
     let mut no_size = 0usize;
     for s in repo.siblings {
@@ -82,12 +83,14 @@ fn parse(body: &str) -> Result<Manifest> {
             Some(v) if !v.trim().is_empty() => v.trim().to_ascii_lowercase(),
             _ => {
                 no_hash += 1;
+                uncovered_names.push(s.rfilename.clone());
                 continue;
             }
         };
         // 没有大小的条目做不了集合级比对
         let Some(size) = s.size else {
             no_size += 1;
+            uncovered_names.push(s.rfilename.clone());
             continue;
         };
         entries.push(Entry {
@@ -108,7 +111,7 @@ fn parse(body: &str) -> Result<Manifest> {
     }
     Ok(Manifest {
         entries,
-        uncovered: no_hash + no_size,
+        uncovered_names,
     })
 }
 
@@ -146,7 +149,7 @@ mod tests {
         assert_eq!(m.entries[0].name, "model.safetensors");
         assert_eq!(m.entries[0].size, 988097824);
         assert_eq!(m.entries[0].sha256, "aabb");
-        assert_eq!(m.uncovered, 0);
+        assert_eq!(m.uncovered(), 0);
     }
 
     /// 非 LFS 文件在 HF 上拿不到内容 SHA-256, 不进结构, 但要计数
@@ -160,7 +163,8 @@ mod tests {
         let m = parse(&raw).unwrap();
         assert_eq!(m.entries.len(), 1);
         assert_eq!(m.entries[0].name, "model.safetensors");
-        assert_eq!(m.uncovered, 2);
+        assert_eq!(m.uncovered(), 2);
+        assert_eq!(m.uncovered_names, ["config.json", "tokenizer.json"]);
     }
 
     /// lfs 字段在但 sha256 为空, 等同于没给
@@ -173,7 +177,7 @@ mod tests {
         ]);
         let m = parse(&raw).unwrap();
         assert_eq!(m.entries.len(), 1);
-        assert_eq!(m.uncovered, 2);
+        assert_eq!(m.uncovered(), 2);
     }
 
     #[test]
@@ -198,7 +202,7 @@ mod tests {
         let m = parse(&raw).unwrap();
         assert_eq!(m.entries.len(), 1);
         assert_eq!(m.entries[0].name, "ok.bin");
-        assert_eq!(m.uncovered, 1);
+        assert_eq!(m.uncovered(), 1);
     }
 
     #[test]

@@ -170,11 +170,21 @@ pub struct Entry {
 #[derive(Clone, Debug)]
 pub struct Manifest {
     pub entries: Vec<Entry>,
-    /// 上游没给内容 SHA-256 或大小的条目数, 这些文件不在基准里
+    /// 上游没给内容 SHA-256 或大小的条目名, 这些文件不进基准
+    ///
+    /// 保留名字而不是只留个数: 报告要逐行列出哪些文件没被官方校验覆盖,
+    /// 用户才能判断这次 PASS 的范围有多大
     ///
     /// ModelScope 上这个数实测是 0, HuggingFace 上会是三分之一到一半 —— 差别太大,
     /// 所以它必须能被看见, 不能只藏在 --debug 里
-    pub uncovered: usize,
+    pub uncovered_names: Vec<String>,
+}
+
+impl Manifest {
+    /// 未覆盖条目数
+    pub fn uncovered(&self) -> usize {
+        self.uncovered_names.len()
+    }
 }
 
 pub fn fetch(platform: Platform, model_id: &str, revision: Option<&str>) -> Result<Manifest> {

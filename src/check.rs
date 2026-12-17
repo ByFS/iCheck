@@ -130,14 +130,11 @@ pub fn run(
     let manifest = upstream::fetch(platform, model_id, revision)?;
     crate::debug!("fetch finished in {} ms", fetch_started.elapsed().as_millis());
 
-    crate::info!("Upstream manifest: {}", report::files(manifest.entries.len()));
-    // 上游不给哈希的文件不在基准里, 这个数必须让人看见: 在 HuggingFace 上它可能接近一半
-    if manifest.uncovered > 0 {
-        crate::warn!(
-            "{} have no content hash on the platform, they are not covered",
-            report::files(manifest.uncovered)
-        );
-    }
+    // 总数含未覆盖条目: 先给"上游清单有多大", 未覆盖的哪些文件在后面逐行列出
+    crate::info!(
+        "Upstream manifest: {}",
+        report::files(manifest.entries.len() + manifest.uncovered())
+    );
 
     // 排除清单命中上游清单的条目不进基线, 也不计 missing;
     // 与"没给哈希"同为口径问题, 数量单独 WARN 让人看见
@@ -148,6 +145,13 @@ pub fn run(
         .cloned()
         .collect();
     let excluded = manifest.entries.len() - entries.len();
+    // 上游没给哈希的文件同样按排除清单过滤: 既不进基线, 也不出现在报告里
+    let uncovered: Vec<String> = manifest
+        .uncovered_names
+        .iter()
+        .filter(|name| !exclude::is_excluded(name, &excludes))
+        .cloned()
+        .collect();
     if excluded > 0 {
         crate::warn!(
             "{} are excluded by the exclude list, they are not in the baseline",
@@ -218,7 +222,7 @@ pub fn run(
     }
 
     crate::log::blank();
-    let non_pass = report(&state, &details, &state_path);
+    let non_pass = report(&state, &details, &state_path, &uncovered);
 
     Ok(Outcome {
         non_pass,
@@ -231,10 +235,15 @@ pub fn run(
 
 /// 结果报告, 跳过重算的路径和正常跑完的路径共用
 /// 返回非 pass 的条目数, 由调用方决定退出码
-fn report(state: &OfficialHash, details: &HashMap<usize, Vec<String>>, state_path: &Path) -> usize {
+fn report(
+    state: &OfficialHash,
+    details: &HashMap<usize, Vec<String>>,
+    state_path: &Path,
+    uncovered: &[String],
+) -> usize {
     let pass = state.count(CheckState::Pass);
-    let total = state.files.len();
-    let non_pass = total - pass;
+    let total = state.files.len() + uncovered.len();
+    let non_pass = state.files.len() - pass;
     let missing = state.count(CheckState::Missing);
     let failed = non_pass - missing;
 
@@ -248,6 +257,11 @@ fn report(state: &OfficialHash, details: &HashMap<usize, Vec<String>>, state_pat
         let detail = details.get(&idx).cloned().unwrap_or_default();
         rows.push(Row::with_detail(f.check.tag(), &f.name, detail));
     }
+    // 未覆盖条目只报告范围, 不参与判定; 与判定行混排后按名字排序, 读起来是一张清单
+    for name in uncovered {
+        rows.push(Row::new(report::UNCOVERED, name));
+    }
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
     let mut shown = report::print_rows(&rows);
     if !list_all {
         println!(
@@ -268,6 +282,9 @@ fn report(state: &OfficialHash, details: &HashMap<usize, Vec<String>>, state_pat
     // 缺失单独一行: 它说明集合不完整, 而不是内容损坏
     if missing > 0 {
         pairs.push(("Missing", missing.to_string()));
+    }
+    if !uncovered.is_empty() {
+        pairs.push(("Uncovered", uncovered.len().to_string()));
     }
     pairs.push(("Failed", failed.to_string()));
     pairs.push(("State", state_path.display().to_string()));

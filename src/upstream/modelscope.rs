@@ -76,6 +76,7 @@ fn parse(body: &str) -> Result<Manifest> {
 
     let raw = data.files.len();
     let mut entries = Vec::new();
+    let mut uncovered_names = Vec::new();
     let mut no_hash = 0usize;
     let mut dirs = 0usize;
     for item in data.files {
@@ -96,6 +97,7 @@ fn parse(body: &str) -> Result<Manifest> {
             Some(s) if !s.trim().is_empty() => s.trim().to_ascii_lowercase(),
             _ => {
                 no_hash += 1;
+                uncovered_names.push(item.path.clone());
                 continue;
             }
         };
@@ -120,7 +122,7 @@ fn parse(body: &str) -> Result<Manifest> {
     }
     Ok(Manifest {
         entries,
-        uncovered: no_hash,
+        uncovered_names,
     })
 }
 
@@ -183,7 +185,8 @@ mod tests {
         let m = parse(&raw).unwrap();
         assert_eq!(m.entries.len(), 1);
         assert_eq!(m.entries[0].name, "kept.txt");
-        assert_eq!(m.uncovered, 3);
+        assert_eq!(m.uncovered(), 3);
+        assert_eq!(m.uncovered_names, ["none.txt", "empty.txt", "blank.txt"]);
     }
 
     /// revision 缺失落成空串, 不 panic

@@ -1010,3 +1010,77 @@ fn fail_status_line_shows_exit_code() {
         stderr(&g)
     );
 }
+
+/// 用本地 HTTP 服务冒充 HuggingFace API, 返回固定的上游清单
+///
+/// 只接受一个连接: check 对一个模型只抓一次清单, 多余请求会让测试挂住暴露问题
+fn serve_manifest(json: &str) -> (u16, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let body = json.to_string();
+    let handle = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().expect("no request reached the mock");
+        let mut buf = [0u8; 4096];
+        let _ = sock.read(&mut buf);
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = sock.write_all(resp.as_bytes());
+    });
+    (port, handle)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    format!("{:x}", h.finalize())
+}
+
+/// 上游不给哈希的文件也要逐行出现在报告里, 只是不参与判定
+///
+/// 钉三件事: 未覆盖文件有自己的 [UNCOVERED] 行, 摘要有 Uncovered 计数,
+/// 全部通过时 Result 仍是 PASS, 退出码仍是 0
+#[test]
+fn check_lists_uncovered_files_without_failing() {
+    let root = scratch("uncovered");
+    let payload = b"model-payload\n";
+    put(&root, "weights.bin", payload);
+    put(&root, "config.json", b"{}\n");
+    let sha = sha256_hex(payload);
+    let manifest = format!(
+        r#"{{"siblings":[
+            {{"rfilename":"weights.bin","size":{},"lfs":{{"sha256":"{sha}","size":{}}}}},
+            {{"rfilename":"config.json","size":3}}
+        ]}}"#,
+        payload.len(),
+        payload.len()
+    );
+    let (port, server) = serve_manifest(&manifest);
+
+    let out = Command::new(BIN)
+        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let report = stdout(&out);
+    assert_eq!(code(&out), 0, "{report}");
+    assert!(has_row(&report, "[PASS]", "weights.bin"), "{report}");
+    assert!(has_row(&report, "[UNCOVERED]", "config.json"), "{report}");
+    assert_eq!(summary(&report, "Files").as_deref(), Some("2"), "{report}");
+    assert_eq!(summary(&report, "Passed").as_deref(), Some("1"), "{report}");
+    assert_eq!(summary(&report, "Uncovered").as_deref(), Some("1"), "{report}");
+    assert_eq!(summary(&report, "Failed").as_deref(), Some("0"), "{report}");
+    assert_eq!(
+        summary(&report, "Result").as_deref(),
+        Some("PASS"),
+        "uncovered alone must not change the verdict:\n{report}"
+    );
+}

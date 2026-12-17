@@ -19,6 +19,9 @@ serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "2", features = ["proxy-from-env", "socks-proxy"] }
 
+[dev-dependencies]
+sha2 = "0.10"
+
 [profile.release]
 # 热循环只有读与哈希两件事, 让它跨 crate 内联; 代价只是构建慢一点
 lto = "thin"

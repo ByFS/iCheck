@@ -16,6 +16,11 @@ pub const FAIL: &str = "[FAIL]";
 pub const MISSING: &str = "[MISSING]";
 pub const UNREADABLE: &str = "[UNREADABLE]";
 pub const ADDED: &str = "[ADDED]";
+/// 上游没给内容哈希的文件: 逐行列出来, 说明这次校验没覆盖它
+///
+/// 它不属于 check 的判定结果 (pass/fail/missing), 只说明报告的范围;
+/// 精简模式下与 PASS 行一样省略, 摘要里的 Uncovered 计数照常给出
+pub const UNCOVERED: &str = "[UNCOVERED]";
 /// 批量/管道模式: stdout 只打非 pass 行与摘要, 单命令单模型全量
 static TERSE: AtomicBool = AtomicBool::new(false);
 
@@ -70,7 +75,9 @@ impl Row {
 /// 批量/管道模式 (set_terse) 下还省略 [PASS] 行, 全通过的目录不再刷屏
 pub fn print_rows(rows: &[Row]) -> usize {
     let shown_rows: Vec<&Row> = if terse_on() {
-        rows.iter().filter(|r| r.tag != PASS).collect()
+        rows.iter()
+            .filter(|r| r.tag != PASS && r.tag != UNCOVERED)
+            .collect()
     } else {
         rows.iter().collect()
     };
