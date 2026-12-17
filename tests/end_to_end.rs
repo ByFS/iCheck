@@ -698,8 +698,8 @@ fn multiple_directories_run_the_pipeline_each() {
     assert!(!out.contains("[PASS]"), "batch mode drops pass rows: {out}");
     // 总表在 stderr: 每模型一行
     assert!(err.contains("──── Summary ────"), "{err}");
-    assert!(err.contains("✓ generate pass"), "{err}");
-    assert!(err.contains("✓ verify pass"), "{err}");
+    assert!(err.contains("✓ generate PASS"), "{err}");
+    assert!(err.contains("✓ verify PASS"), "{err}");
     assert!(anchor_exists(&a) && anchor_exists(&b));
 }
 
@@ -905,7 +905,7 @@ fn batch_mode_keeps_only_the_failing_rows() {
         "{err}"
     );
     assert!(err.contains("──── Summary ────"), "{err}");
-    assert!(err.contains("✗ verify fail(2)"), "{err}");
+    assert!(err.contains("✗ verify FAIL(2)"), "{err}");
 }
 
 /// --info 恢复批量模式下的全量 INFO 行
@@ -955,7 +955,7 @@ fn batch_completion_lines_carry_index_icon_and_duration() {
     assert_eq!(code(&o), 0, "{}", stdout(&o));
     // 完成行: [ n] path  ✓ verify pass, 无耗时字段不行 (离线跑得快, 0.0s 也是字段)
     assert!(err.contains("[ 1] "), "{err}");
-    assert!(err.contains("✓ verify pass"), "{err}");
+    assert!(err.contains("✓ verify PASS"), "{err}");
     // 总表分隔线
     assert!(err.contains("──── Summary ────"), "{err}");
     // 总表行带 exit 码
@@ -1078,9 +1078,62 @@ fn check_lists_uncovered_files_without_failing() {
     assert_eq!(summary(&report, "Passed").as_deref(), Some("1"), "{report}");
     assert_eq!(summary(&report, "Uncovered").as_deref(), Some("1"), "{report}");
     assert_eq!(summary(&report, "Failed").as_deref(), Some("0"), "{report}");
+    // 状态行给出覆盖范围: 通过/参与判定 以及未覆盖数
+    assert!(
+        stderr(&out).contains("check ✓ PASS · 1/1 · 1 uncovered · "),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(
         summary(&report, "Result").as_deref(),
         Some("PASS"),
         "uncovered alone must not change the verdict:\n{report}"
     );
+}
+
+/// 只有 missing 时结论是 WARNING: 状态行不能写成 FAIL, 退出码仍是 1
+#[test]
+fn check_status_line_reports_warning_for_missing_only() {
+    let root = scratch("warning-check");
+    let manifest = format!(
+        r#"{{"siblings":[{{"rfilename":"gone.bin","size":5,"lfs":{{"sha256":"{}","size":5}}}}]}}"#,
+        "1".repeat(64)
+    );
+    let (port, server) = serve_manifest(&manifest);
+    let out = Command::new(BIN)
+        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let report = stdout(&out);
+    let err = stderr(&out);
+    assert_eq!(code(&out), 1, "{report}{err}");
+    assert_eq!(summary(&report, "Result").as_deref(), Some("WARNING"), "{report}");
+    assert!(
+        err.contains("check ⚠ WARNING · missing 1 · "),
+        "status line must follow the verdict, not the exit code:\n{err}"
+    );
+}
+
+/// 批量完成行同样标 WARNING, 不是 fail(1)
+#[test]
+fn batch_rows_report_warning_for_missing_only() {
+    let a = model("warn-batch-a", None);
+    let b = model("warn-batch-b", None);
+    for root in [&a, &b] {
+        assert_eq!(code(&run(&["generate", root.to_str().unwrap()])), 0);
+    }
+    std::fs::remove_file(a.join("a.bin")).unwrap();
+    std::fs::remove_file(b.join("a.bin")).unwrap();
+
+    let out = run(&["verify", a.to_str().unwrap(), b.to_str().unwrap()]);
+    let err = stderr(&out);
+    assert_eq!(code(&out), 1, "{}{err}", stdout(&out));
+    assert!(
+        err.contains("⚠ verify WARNING"),
+        "batch rows must show the verdict:\n{err}"
+    );
+    assert!(!err.contains("fail(1)"), "warning is not a failure:\n{err}");
 }

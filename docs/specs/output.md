@@ -48,15 +48,18 @@ iCheck 输出格式的统一约定, 以 `a1080d6` 之后的行为为准;机器�
 
 ```txt
 check    ✓ PASS · 90/90 · 3m12s
+check    ✓ PASS · 52/52 · 37 uncovered · 3m12s
 generate ✓ PASS · 90 files · 3m12s
 verify   ✓ PASS · 88/90 · 12.4s
+check    ⚠ WARNING · missing 1 · 1m02s
 verify   ⚠ WARNING · missing 1 · added 1 · 0.0s
 verify   ✗ FAIL · exit 2 · 3m12s
 generate ✗ FAIL · exit 1 · 0.0s
 ```
 
-- `check` / `verify` 的数字是 `pass/total`; `generate` 是 `N files`
-- WARNING 只列缺失与多余的具体数, 数字位不再重复 pass/total
+- `check` / `verify` 的数字是 `pass/total`; `generate` 是 `N files`; check 有未覆盖条目时追加 ` · N uncovered`
+- 结论来自 verdict 而不是退出码: 只有 missing / added 时退出码同为 1, 但状态行是 `⚠ WARNING`, 不是 `✗ FAIL`
+- WARNING 只列缺失与多余 (check 另列 uncovered) 的具体数, 数字位不再重复 pass/total
 - FAIL 列退出码; 守卫拒绝与硬错误走 `ERROR` 行, **不打状态行**
 
 ### 批量完成行与总表
@@ -64,21 +67,24 @@ generate ✗ FAIL · exit 1 · 0.0s
 批量模式每个模型跑完打一行完成行, 序号右对齐两位, 形态 `[ n] <path>  <status>`:
 
 ```txt
-[ 1] /data/models/deepseek-ai/A  ✓ verify pass
-[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2)
-[ 3] /data/models/deepseek-ai/C  ✗ error
+[ 1] /data/models/deepseek-ai/A  ✓ verify PASS
+[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2)
+[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING
+[ 4] /data/models/deepseek-ai/D  ✗ error
 ```
 
 全部跑完打总表, 表头 `──── Summary ────`, 每模型一行, 与完成行同列再加 `· exit <code>`:
 
 ```txt
 ──── Summary ────
-[ 1] /data/models/deepseek-ai/A  ✓ verify pass · exit 0
-[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2) · exit 2
-[ 3] /data/models/deepseek-ai/C  ✗ error · exit 3
+[ 1] /data/models/deepseek-ai/A  ✓ verify PASS · exit 0
+[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2) · exit 2
+[ 3] /data/models/deepseek-ai/C  ⚠ verify WARNING · exit 1
+[ 4] /data/models/deepseek-ai/D  ✗ error · exit 3
 ```
 
-- 管道跑多步时, `<status>` 用竖线串联各步结果: `✓ generate pass | ✓ verify pass`
+- 每步的图标与结论同样按 verdict, 不是按退出码: `⚠ verify WARNING` 与 `✗ verify FAIL(2)` 区分开
+- 管道跑多步时, `<status>` 用竖线串联各步结果: `✓ generate PASS | ✓ verify PASS`
 - 硬错误在总表里的形态: 子命令批量记 `✗ <步> error`, 管道形态 (labels 为空) 记 `✗ error`, 原因在 `ERROR` 行
 - 退出码是各模型取最差 (0 < 1 < 2 < 3), 命令级错误 (解析/用法) 在循环前中止, 不产完成行与总表
 
@@ -155,14 +161,14 @@ Passed: 89
 Failed: 1
 Result: FAIL
 
-[ 1] /data/models/deepseek-ai/A  ✓ verify pass
-[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2)
+[ 1] /data/models/deepseek-ai/A  ✓ verify PASS
+[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2)
 ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not found, run generate first
 [ 3] /data/models/deepseek-ai/C  ✗ error
 
 ──── Summary ────
-[ 1] /data/models/deepseek-ai/A  ✓ verify pass · exit 0
-[ 2] /data/models/deepseek-ai/B  ✗ verify fail(2) · exit 2
+[ 1] /data/models/deepseek-ai/A  ✓ verify PASS · exit 0
+[ 2] /data/models/deepseek-ai/B  ✗ verify FAIL(2) · exit 2
 [ 3] /data/models/deepseek-ai/C  ✗ error · exit 3
 ```
 
@@ -170,8 +176,8 @@ ERROR: bad data: /data/models/deepseek-ai/C/.iCheck/anchor/anchor_index.json not
 
 ```txt
 $ icheck -cgv /data/models/deepseek-ai/DeepSeek-V4.1-Flash --source ms
-[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  ✓ check pass | ✓ generate pass | ✓ verify pass
+[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  ✓ check PASS | ✓ generate PASS | ✓ verify PASS
 
 ──── Summary ────
-[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  ✓ check pass | ✓ generate pass | ✓ verify pass · exit 0
+[ 1] /data/models/deepseek-ai/DeepSeek-V4.1-Flash  ✓ check PASS | ✓ generate PASS | ✓ verify PASS · exit 0
 ```

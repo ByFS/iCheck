@@ -98,7 +98,7 @@ updated: 2026-12-11T14:25:00+08:00
 - 双流契约未动: 报告仍走 stdout, 日志仍走 stderr; 精简只发生在批量/管道 (步数 >1 或目录数 >1), 单命令单模型逐字节不变
 - 精简内容: stdout 省 `[PASS]` 行; stderr 关普通 INFO, 保留 WARN/ERROR; a1080d6 起取消 `==== Root ====` 分隔线, 改每模型完成行 `[ n] <path>  <status>`, 总表 `──── Summary ────` 每模型一行
 - `--info` / `--debug` 显式优先于精简: 恢复的是 INFO 行, **不恢复 `[PASS]` 行也不去掉总表** — 想要逐字节旧输出就老老实实单命令单模型跑
-- a1080d6 统一状态语言: `✓ pass` / `⚠ WARNING` / `✗ fail(n)` / `✗ error`, 完成行与总表行同列; 管道多步竖线串联 `✓ generate pass | ✓ verify pass`
+- a1080d6 统一状态语言: `✓ PASS` / `⚠ WARNING` / `✗ FAIL(n)` / `✗ error`, 结论按 verdict 判, 不看退出码, 完成行与总表行同列; 管道多步竖线串联 `✓ generate PASS | ✓ verify PASS`
 - 硬错误总表形态: 管道 (labels 空) 记 `✗ error`, 子命令记 `✗ <步> error`, 原因在 ERROR 行; 守卫拒绝不打状态行
 - 进度行是终端专属的结构输出, 不过 INFO 过滤, 批量下照常绘制, 行首带 `<path>·<step>` 上下文
 
@@ -115,3 +115,9 @@ updated: 2026-12-11T14:25:00+08:00
 上游没给内容 SHA-256 的文件 (HF 上接近一半) 不能只报个数量: 报告逐行给出 `[UNCOVERED]`, 摘要单独计 `Uncovered`, 它们不参与判定也不改退出码
 
 坑: 早期版本只在 WARN 里报"37 files ... not covered", 用户无法知道是哪些文件, `Result: PASS` 会被误读成整个目录都过了
+
+## WARNING 不等于 FAIL
+
+只有缺失/多余时退出码是 1, 与内容不符的 FAIL 共用 1, 但结论不同: 状态行与批量完成行必须按 verdict 渲染 (`⚠ WARNING` vs `✗ FAIL(2)`)
+
+坑: 早期实现从退出码反推状态, 报告写着 `Result: WARNING` 而状态行是 `✗ FAIL · exit 1`
