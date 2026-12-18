@@ -8,6 +8,8 @@ updated: 2026-12-10T11:32:00+08:00
 - 只存放上游 API 可以获取的 Hash
 - 上游 API 获取不到的不应该出现在结构里
 - 不应该出现 null 字段
+- `source.commit` 是抓取时上游仓库 HEAD 的 commit, 只在平台提供时出现 (HuggingFace 的 `sha`; ModelScope 不暴露仓库级 commit, 字段缺省; 其逐文件 `files[].revision` 已带 commit)
+- `source.commit` 用于回答"这份记录基于上游哪一版": 上游移动时 check 打 `WARN: upstream moved: commit <old8> -> <new8>`, 续跑被拒时错误里也带新旧 commit
 
 示例数据
 
@@ -16,9 +18,10 @@ updated: 2026-12-10T11:32:00+08:00
     "tool": "icheck 0.1.0",
     "fetched_at": "2026-09-24T17:20:00Z",
     "source": {
-        "platform": "modelscope",
-        "model_id": "deepseek-ai/DeepSeek-V4.1-Flash",
-        "url": "https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash"
+        "platform": "huggingface",
+        "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "commit": "1589ebaad349c28fa53ee02584ff0b48c1728522"
     },
     "excludes": [
         "logs",
@@ -28,14 +31,14 @@ updated: 2026-12-10T11:32:00+08:00
         {
             "name": "model.safetensors.index.json",
             "size": 7470294,
-            "revision": "3bd368ab0f3da472b1adc6e19d37717a6cd0967f",
+            "revision": "",
             "sha256": "74b0686a3d2891980d5e303251b075a3bccae2c2ff650747db2620a649b98fa8",
             "check": "pass"
         },
         {
             "name": "model-00001-of-00048.safetensors",
             "size": 970533624,
-            "revision": "9e55e683e23a488ca81668102b4cae8473995f5c",
+            "revision": "",
             "sha256": "886aebdafa08cc27bbae2165ed35bdfe0de9370bf88c1411283c155c6ae4ff89",
             "check": "pass"
         }

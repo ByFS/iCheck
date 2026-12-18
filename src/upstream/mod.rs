@@ -169,6 +169,8 @@ pub struct Entry {
 
 #[derive(Clone, Debug)]
 pub struct Manifest {
+    /// 上游仓库 HEAD 的 commit; 平台不给时为 None (ModelScope 只在逐文件 revision 上给)
+    pub commit: Option<String>,
     pub entries: Vec<Entry>,
     /// 上游没给内容 SHA-256 或大小的条目名, 这些文件不进基准
     ///

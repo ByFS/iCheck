@@ -129,3 +129,11 @@ updated: 2026-12-11T14:25:00+08:00
 位置参数第二个以前兼作显式模型 ID, 但它与"第二个模型目录"无法区分: ID 恰好是本地存在的路径时会被当成多模型, 同一个模型跑两遍并撞已完成守卫。现在显式 ID 走 `--model`, 老写法保留一个版本并打弃用警告, 位置参数里的重复目录按规范路径去重
 
 坑: 文档曾示范 `icheck c deepseek-ai/X deepseek-ai/X` (路径 + 同名 ID), 这个写法正是歧义的触发点
+
+## 上游 commit 写进记录 (issue #32)
+
+- `official_hash.json` 的 `source.commit` 记抓取时上游仓库 HEAD 的 commit: HuggingFace 用 `sha`; ModelScope 不暴露仓库级 commit, 字段缺省 (逐文件 `files[].revision` 已带 commit)
+- 上游移动时 check 打 `WARN: upstream moved: commit <old8> -> <new8>`; 只给可见性, 不改续跑判定 (判定看逐文件哈希)
+- 续跑被拒时错误里附 `(commit <old8> -> <new8>)`, 用户能直接定位上游哪一版到哪一版
+- 这补上了 HF 的盲区: README/jinja 等没有内容哈希的条目不进清单, 逐文件比对看不见它们的更新, 只有仓库 commit 能暴露
+- 旧记录没有该字段时反序列化为 None, 兼容; 缺省时不落盘 null (记录约定不允许 null 字段)

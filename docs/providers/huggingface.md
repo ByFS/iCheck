@@ -22,8 +22,11 @@ E.g. <https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash?blobs=tr
 | `siblings[].rfilename` | `model-00001-of-00048.safetensors` | `files[].name`     | 仓库相对路径, 含子目录                   |
 | `siblings[].size`     | `970533624`                      | `files[].size`     | 内容字节数, 与 `lfs.size` 一致           |
 | `siblings[].lfs.sha256` | `886aebda...e4ff89`            | `files[].sha256`   | 内容 SHA-256, **只有走 LFS 的文件才有**  |
+| `sha`                 | `1589ebaa...728522`              | `source.commit`    | 仓库 HEAD 的 commit, 记录基于哪一版      |
 
 `id` 字段是仓库名, 与命令行给的 `model_id` 相同, 不落盘也不参与校验
+
+`sha` 是仓库当前 HEAD 的 commit, 抓取时写进 `source.commit` (小写化); 它让 check 能报告 `upstream moved: commit <old8> -> <new8>`, 包括 README/jinja 这类没有内容哈希, 逐文件比对看不见的更新; 上游没给 `sha` 时字段缺省, 不写 null
 
 ### 只认内容 SHA-256
 
