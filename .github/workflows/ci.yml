@@ -5,6 +5,8 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  # 回合并工作流创建的分支用它触发检查 (GITHUB_TOKEN 创建的 PR 不会触发 pull_request)
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -49,6 +53,18 @@ jobs:
             *-*) echo "version ok: $VERSION" ;;
             *) echo "::error::develop must carry a prerelease suffix, got $VERSION"; exit 1 ;;
           esac
+
+      # 回合并必须基于刚拉取的 origin/main: 防止用过期 main 合并出空提交 (旧 PR #55)
+      - name: Back-merge policy
+        if: github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'main' || startsWith(github.head_ref, 'merge/'))
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "back-merge contains origin/main"
+          else
+            echo "::error::back-merge is stale: it does not contain origin/main ($(git rev-parse --short origin/main))"
+            exit 1
+          fi
 
       - name: Format
         run: cargo fmt --all --check

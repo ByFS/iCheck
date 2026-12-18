@@ -1,0 +1,59 @@
+name: Back-merge
+
+# 发版后自动把 main 合回 develop: 从刚拉取的 develop 建分支, 合入 origin/main, 再开 PR
+# GITHUB_TOKEN 创建的 PR 不会触发 pull_request 工作流, 所以显式 dispatch ci.yml
+# 注意: 工作流定义要等下一次发版随 release 进入 main 后才会在发布事件上生效
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  backmerge:
+    name: Open the back-merge PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Merge origin/main into a branch
+        id: prep
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "::notice::develop already contains main, nothing to do"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BRANCH="merge/main-back-${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          git merge --no-ff --no-edit origin/main
+          git push origin "$BRANCH"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request
+        if: steps.prep.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.prep.outputs.branch }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh pr create --base develop --head "$BRANCH" \
+            --title "🔀 chore: merge main back into develop after ${TAG:-a release}" \
+            --body "Opened automatically by the Back-merge workflow. The branch merges the current \`origin/main\` tip, so a stale main cannot slip in."
+
+      - name: Dispatch CI for the new branch
+        if: steps.prep.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref "${{ steps.prep.outputs.branch }}"
