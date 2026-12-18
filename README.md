@@ -1,8 +1,3 @@
----
-created: 2026-09-25T00:43:00+08:00
-updated: 2026-12-11T12:30:00+08:00
----
-
 # iCheck
 
 [![CI](https://github.com/ByFS/iCheck/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ByFS/iCheck/actions/workflows/ci.yml)
