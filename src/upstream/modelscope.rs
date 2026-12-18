@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::http;
-use super::{resolved_base, Entry, Manifest, Platform, Uncovered};
+use super::{Entry, Manifest, Platform, Uncovered, resolved_base};
 use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
@@ -148,7 +148,9 @@ mod tests {
             Some(r) => format!("\"{r}\""),
             None => "null".to_string(),
         };
-        format!(r#"{{"Path":"{path}","Size":{size},"Sha256":{sha},"Revision":{rev},"Type":"{kind}"}}"#)
+        format!(
+            r#"{{"Path":"{path}","Size":{size},"Sha256":{sha},"Revision":{rev},"Type":"{kind}"}}"#
+        )
     }
 
     fn blob(path: &str) -> String {

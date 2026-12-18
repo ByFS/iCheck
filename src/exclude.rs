@@ -86,7 +86,9 @@ fn matches_at(comps: &[&str], c: usize, p_comps: &[&str], pp: usize, anchored: b
     // 子树判定: 模式剩余段是单段目录名时, 对路径每一层都试一次
     if !anchored && p_comps.len() == 1 {
         // 从第 c 层起逐层试单段目录名: 任意一层命中即排除
-        return comps[c..].iter().any(|comp| glob_component(p_comps[0], comp));
+        return comps[c..]
+            .iter()
+            .any(|comp| glob_component(p_comps[0], comp));
     }
     // 当前段对上, 剩余段递归
     if !glob_component(p_comps[pp], comps[c]) {
@@ -201,7 +203,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join(EXCLUDE_FILE);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, "# comment\n\n  .msc  \n*.log\n\t\n# trailing comment\n").unwrap();
+        std::fs::write(
+            &file,
+            "# comment\n\n  .msc  \n*.log\n\t\n# trailing comment\n",
+        )
+        .unwrap();
         let got = load(&dir).unwrap();
         assert_eq!(got, vec![".msc".to_string(), "*.log".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);

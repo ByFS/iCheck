@@ -172,7 +172,9 @@ pub fn render_report(r: &Report<'_>) -> String {
 
     // Commit 行: 有移动时给范围, 其余给当前值; 旧记录注明没有旧 commit
     let commit = match (r.commit_old, r.commit_new) {
-        (Some(old), Some(new)) if old != new => format!("{} -> {}", short_commit(old), short_commit(new)),
+        (Some(old), Some(new)) if old != new => {
+            format!("{} -> {}", short_commit(old), short_commit(new))
+        }
         (None, Some(new)) if r.status != UpstreamStatus::Baseline => {
             format!("{} (record has no commit)", short_commit(new))
         }
@@ -183,7 +185,12 @@ pub fn render_report(r: &Report<'_>) -> String {
 
     match r.status {
         UpstreamStatus::Baseline => {
-            let _ = writeln!(out, "{:<9} {}", "Tracked:", crate::report::files(r.tracked_total));
+            let _ = writeln!(
+                out,
+                "{:<9} {}",
+                "Tracked:",
+                crate::report::files(r.tracked_total)
+            );
             let _ = writeln!(
                 out,
                 "{:<9} {}",
@@ -224,7 +231,11 @@ fn diff_summary(d: &UpstreamDiff, tracked: bool) -> String {
     let (changed, added, removed) = if tracked {
         (&d.tracked_changed, &d.tracked_added, &d.tracked_removed)
     } else {
-        (&d.uncovered_changed, &d.uncovered_added, &d.uncovered_removed)
+        (
+            &d.uncovered_changed,
+            &d.uncovered_added,
+            &d.uncovered_removed,
+        )
     };
     format!(
         "{} changed, {} added, {} removed",
@@ -331,15 +342,24 @@ mod tests {
         // 有记录且 tracked/sha 全同: Unchanged (commit 相同)
         let same = record(Some("aaaaaaaa1111"), &[("a.bin", "s")]);
         let same_diff = no_changes(Some("aaaaaaaa1111"), Some("aaaaaaaa1111"));
-        assert_eq!(status_of(Some(&same), Some(&same_diff)), UpstreamStatus::Unchanged);
+        assert_eq!(
+            status_of(Some(&same), Some(&same_diff)),
+            UpstreamStatus::Unchanged
+        );
         // 任一差异: Changed
         assert_eq!(status_of(Some(&same), Some(&d)), UpstreamStatus::Changed);
         // commit 移动但文件全同: Changed
         let moved = no_changes(Some("aaaaaaaa1111"), Some("bbbbbbbb2222"));
-        assert_eq!(status_of(Some(&same), Some(&moved)), UpstreamStatus::Changed);
+        assert_eq!(
+            status_of(Some(&same), Some(&moved)),
+            UpstreamStatus::Changed
+        );
         // 旧记录 (无 commit): 只看 diff, 不标 Baseline
         let legacy = record(None, &[("a.bin", "s")]);
-        assert_eq!(status_of(Some(&legacy), Some(&same_diff)), UpstreamStatus::Unchanged);
+        assert_eq!(
+            status_of(Some(&legacy), Some(&same_diff)),
+            UpstreamStatus::Unchanged
+        );
         assert_eq!(status_of(Some(&legacy), Some(&d)), UpstreamStatus::Changed);
     }
 
@@ -353,8 +373,14 @@ mod tests {
         // 1 行摘要 + 10 行名字 + 1 行溢出
         assert_eq!(lines.len(), 12, "{lines:?}");
         assert!(lines[0].contains("demo/tiny"), "{lines:?}");
-        assert!(lines[0].contains("commit aaaaaaaa -> bbbbbbbb"), "{lines:?}");
-        assert!(lines[0].contains("tracked 7 changed, 3 added, 0 removed"), "{lines:?}");
+        assert!(
+            lines[0].contains("commit aaaaaaaa -> bbbbbbbb"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[0].contains("tracked 7 changed, 3 added, 0 removed"),
+            "{lines:?}"
+        );
         // 前 10 个名字: 7 changed + 3 added; uncovered 被挤到溢出
         assert!(lines[1].starts_with("  changed c0.bin"), "{lines:?}");
         assert!(lines[10].starts_with("  added   a2.bin"), "{lines:?}");

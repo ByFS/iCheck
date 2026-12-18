@@ -133,7 +133,10 @@ pub fn run(
 
     let fetch_started = Instant::now();
     let manifest = upstream::fetch(platform, model_id, revision)?;
-    crate::debug!("fetch finished in {} ms", fetch_started.elapsed().as_millis());
+    crate::debug!(
+        "fetch finished in {} ms",
+        fetch_started.elapsed().as_millis()
+    );
 
     // 总数含未覆盖条目: 先给"上游清单有多大", 未覆盖的哪些文件在后面逐行列出
     crate::info!(
@@ -247,7 +250,10 @@ pub fn run(
     crate::log::blank();
     crate::info!("Checking model");
     if skipped > 0 {
-        crate::info!("Resume: {skipped} already passed, {} to verify", tasks.len());
+        crate::info!(
+            "Resume: {skipped} already passed, {} to verify",
+            tasks.len()
+        );
     }
 
     let mut details: HashMap<usize, Vec<String>> = HashMap::new();
@@ -299,9 +305,7 @@ pub fn run_upstream_only(
     let current_excludes = exclude::load(root)?;
     let excludes = match &prev {
         Some(p) if p.excludes != current_excludes => {
-            crate::warn!(
-                "exclude list differs from the record, comparing with the recorded list"
-            );
+            crate::warn!("exclude list differs from the record, comparing with the recorded list");
             p.excludes.clone()
         }
         Some(p) => p.excludes.clone(),
@@ -399,10 +403,7 @@ fn report(
     if shown > 0 {
         println!();
     }
-    let mut pairs = vec![
-        ("Files", total.to_string()),
-        ("Passed", pass.to_string()),
-    ];
+    let mut pairs = vec![("Files", total.to_string()), ("Passed", pass.to_string())];
     // 缺失单独一行: 它说明集合不完整, 而不是内容损坏
     if missing > 0 {
         pairs.push(("Missing", missing.to_string()));
@@ -464,7 +465,10 @@ fn run_tasks(
     details: &mut HashMap<usize, Vec<String>>,
 ) -> Result<usize> {
     let workers = gate::max_workers();
-    let largest = tasks.iter().max_by_key(|t| t.size).map(|t| t.path.as_path());
+    let largest = tasks
+        .iter()
+        .max_by_key(|t| t.size)
+        .map(|t| t.path.as_path());
     let started = Instant::now();
     gate::report_rates(largest, Algorithm::Sha256, workers);
     let gate = Gate::new(1);
@@ -545,7 +549,6 @@ fn run_tasks(
                     governor.rate_bps(),
                 );
             }
-
         }
 
         crate::log::set_progress(None);
@@ -562,9 +565,10 @@ fn evaluate(path: &Path, want_size: u64, want_sha: &str, progress: &AtomicU64) -
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Verdict::plain(CheckState::Missing),
         Err(e) => Verdict::with_detail(CheckState::Unreadable, vec![format!("Reason: {e}")]),
-        Ok(m) if !m.is_file() => {
-            Verdict::with_detail(CheckState::Unreadable, vec!["Reason: not a regular file".into()])
-        }
+        Ok(m) if !m.is_file() => Verdict::with_detail(
+            CheckState::Unreadable,
+            vec!["Reason: not a regular file".into()],
+        ),
         // 大小不符直接判失败, 不再算哈希
         Ok(m) if m.len() != want_size => Verdict::with_detail(
             CheckState::Fail,

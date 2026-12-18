@@ -85,7 +85,12 @@ pub fn print_rows(rows: &[Row]) -> usize {
     let shown = total.min(LIST_LIMIT);
 
     for r in &shown_rows[..shown] {
-        println!("{tag:<width$} {name}", tag = r.tag, name = r.name, width = TAG_WIDTH);
+        println!(
+            "{tag:<width$} {name}",
+            tag = r.tag,
+            name = r.name,
+            width = TAG_WIDTH
+        );
         for line in &r.detail {
             println!("{:width$}   {line}", "", width = TAG_WIDTH);
         }

@@ -155,7 +155,7 @@ running 12/90 files, 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s, 8 workers
 - 序号统一右对齐两位: `[ 1]` 到 `[ 9]`, 之后 `[10]`, `[11]`
 - 完成行与总表行同列: `[ n] <path>  <status>`, 总表行尾追加 ` · exit <code>`
 - stdout 结果标签定宽 15 字符左对齐, 明细行缩进在标签列之下
-- 标签词表: `[PASS]` `[FAIL]` `[MISSING]` `[UNREADABLE]` `[ADDED]` `[UNCOVERED]`; 其中 `[UNCOVERED]` 只出现在 check 报告里, 表示上游未给内容哈希、不参与判定的文件, 精简模式下与 `[PASS]` 行一样省略
+- 标签词表: `[PASS]` `[FAIL]` `[MISSING]` `[UNREADABLE]` `[ADDED]` `[UNCOVERED]`; 其中 `[UNCOVERED]` 只出现在 check 报告里, 表示上游未给内容哈希, 不参与判定的文件, 精简模式下与 `[PASS]` 行一样省略
 
 ## 完整样例
 

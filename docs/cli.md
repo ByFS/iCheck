@@ -46,7 +46,7 @@ INFO: Root: /data/models/deepseek-ai/DeepSeek-V4.1-Flash
 ...
 ```
 
-模型 ID 用 `--model <author>/<model>` 显式给出, 只配单个目录 (多目录同时给 `--model` 报用法错误); 老式的第二位置参数写法仍然可用, 但会打一条弃用警告, 与 `--model` 同时给出直接报错; 既不是目录也不像 ID 的参数同样报错。同一个目录在位置参数里重复出现时按一次算
+模型 ID 用 `--model <author>/<model>` 显式给出, 只配单个目录 (多目录同时给 `--model` 报用法错误); 老式的第二位置参数写法仍然可用, 但会打一条弃用警告, 与 `--model` 同时给出直接报错; 既不是目录也不像 ID 的参数同样报错; 同一个目录在位置参数里重复出现时按一次算
 
 ### 排除清单
 
@@ -274,7 +274,7 @@ INFO: Upstream manifest: 89 files
 [PASS]          model-00001-of-00048.safetensors
 ```
 
-`[UNCOVERED]` 的文件不在判定之列: 它们**不计入** `Passed` / `Failed` / `Missing`, 不改变 `Result` 与退出码; 它表达的是"这次校验覆盖到哪", 防止只看 `Result: PASS` 就以为整个目录都过了。批量模式下这些行与 `[PASS]` 行一起省略, 摘要里的 `Uncovered` 计数照常给出
+`[UNCOVERED]` 的文件不在判定之列: 它们**不计入** `Passed` / `Failed` / `Missing`, 不改变 `Result` 与退出码; 它表达的是"这次校验覆盖到哪", 防止只看 `Result: PASS` 就以为整个目录都过了; 批量模式下这些行与 `[PASS]` 行一起省略, 摘要里的 `Uncovered` 计数照常给出
 
 #### 中断与续跑
 

@@ -217,10 +217,7 @@ mod tests {
         std::os::unix::fs::symlink(root.join("real.txt"), root.join("link.txt")).unwrap();
         std::os::unix::fs::symlink(root.join("target"), root.join("dirlink")).unwrap();
 
-        assert_eq!(
-            names(&root),
-            ["link.txt", "real.txt", "target/inner.txt"]
-        );
+        assert_eq!(names(&root), ["link.txt", "real.txt", "target/inner.txt"]);
     }
 
     /// 通配只认 `*` 与 `?`; 这里是纯字符串匹配, `*` 会连 `/` 一起吃

@@ -106,7 +106,10 @@ pub fn probe(path: &Path, algo: Algorithm) -> Option<Probe> {
     let read_secs = started.elapsed().as_secs_f64();
     // 文件太小的话测得的是计时噪声, 报 0.00 GB/s 比不报更误导
     if filled < MIN_PROBE_BYTES || read_secs <= 0.0 {
-        crate::debug!("probe {}: only {filled} bytes, too small to measure", path.display());
+        crate::debug!(
+            "probe {}: only {filled} bytes, too small to measure",
+            path.display()
+        );
         return None;
     }
     let read_bps = filled as f64 / read_secs;
