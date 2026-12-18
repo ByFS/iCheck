@@ -73,7 +73,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/x86_64-unknown-linux-gnu/release/icheck dist/icheck-linux-x86_64
-          sha256sum dist/icheck-linux-x86_64 > dist/icheck-linux-x86_64.sha256
+          cd dist && sha256sum icheck-linux-x86_64 > icheck-linux-x86_64.sha256
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -112,7 +112,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/aarch64-unknown-linux-gnu/release/icheck dist/icheck-linux-arm64
-          sha256sum dist/icheck-linux-arm64 > dist/icheck-linux-arm64.sha256
+          cd dist && sha256sum icheck-linux-arm64 > icheck-linux-arm64.sha256
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
