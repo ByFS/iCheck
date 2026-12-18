@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::http;
-use super::{resolved_base, Entry, Manifest, Platform};
+use super::{resolved_base, Entry, Manifest, Platform, Uncovered};
 use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
@@ -17,6 +17,9 @@ struct Repo {
 struct Sibling {
     rfilename: String,
     size: Option<u64>,
+    /// git blob 的 SHA-1; 非 LFS 文件唯一能拿到的指纹
+    #[serde(rename = "blobId", default)]
+    blob_id: Option<String>,
     /// 只有走 LFS 的文件才有
     lfs: Option<Lfs>,
 }
@@ -70,7 +73,7 @@ fn parse(body: &str) -> Result<Manifest> {
 
     let raw = repo.siblings.len();
     let mut entries = Vec::new();
-    let mut uncovered_names = Vec::new();
+    let mut uncovered = Vec::new();
     let mut no_hash = 0usize;
     let mut no_size = 0usize;
     for s in repo.siblings {
@@ -81,19 +84,32 @@ fn parse(body: &str) -> Result<Manifest> {
                 s.rfilename
             )));
         }
+        let blob = s
+            .blob_id
+            .map(|b| b.trim().to_ascii_lowercase())
+            .filter(|b| !b.is_empty());
         // 上游获取不到哈希的不进结构
         let sha256 = match s.lfs.as_ref().and_then(|l| l.sha256.as_deref()) {
             Some(v) if !v.trim().is_empty() => v.trim().to_ascii_lowercase(),
             _ => {
                 no_hash += 1;
-                uncovered_names.push(s.rfilename.clone());
+                uncovered.push(Uncovered {
+                    path: s.rfilename,
+                    // 没有 size 时记 0: 指纹的主体是 blob
+                    size: s.size.unwrap_or(0),
+                    blob,
+                });
                 continue;
             }
         };
         // 没有大小的条目做不了集合级比对
         let Some(size) = s.size else {
             no_size += 1;
-            uncovered_names.push(s.rfilename.clone());
+            uncovered.push(Uncovered {
+                path: s.rfilename,
+                size: 0,
+                blob,
+            });
             continue;
         };
         entries.push(Entry {
@@ -118,8 +134,9 @@ fn parse(body: &str) -> Result<Manifest> {
         .filter(|s| !s.is_empty());
     Ok(Manifest {
         commit,
+        revision: None,
         entries,
-        uncovered_names,
+        uncovered,
     })
 }
 
@@ -192,7 +209,14 @@ mod tests {
         assert_eq!(m.entries.len(), 1);
         assert_eq!(m.entries[0].name, "model.safetensors");
         assert_eq!(m.uncovered(), 2);
-        assert_eq!(m.uncovered_names, ["config.json", "tokenizer.json"]);
+        let paths: Vec<&str> = m.uncovered.iter().map(|u| u.path.as_str()).collect();
+        assert_eq!(paths, ["config.json", "tokenizer.json"]);
+        // 非 LFS 文件的 blobId 就是变更指纹; size 一并记下
+        assert_eq!(m.uncovered[0].size, 1701);
+        assert_eq!(
+            m.uncovered[0].blob.as_deref(),
+            Some("9b59a7525c7b7870bd2cbdc41a4e91fd63fcb6cb")
+        );
     }
 
     /// lfs 字段在但 sha256 为空, 等同于没给
@@ -231,6 +255,34 @@ mod tests {
         assert_eq!(m.entries.len(), 1);
         assert_eq!(m.entries[0].name, "ok.bin");
         assert_eq!(m.uncovered(), 1);
+        // 没有 size 时记 0, blob 指纹照记
+        assert_eq!(m.uncovered[0].path, "no-size.bin");
+        assert_eq!(m.uncovered[0].size, 0);
+        assert_eq!(
+            m.uncovered[0].blob.as_deref(),
+            Some("9b59a7525c7b7870bd2cbdc41a4e91fd63fcb6cb")
+        );
+    }
+
+    /// blobId 缺失时 blob 记 None, 不编造
+    #[test]
+    fn leaves_the_blob_absent_without_a_blob_id() {
+        let raw = r#"{"siblings":[
+            {"rfilename":"config.json","size":1701},
+            {"rfilename":"a.bin","size":1,"lfs":{"sha256":"aa","size":1}}
+        ]}"#;
+        let m = parse(raw).unwrap();
+        assert_eq!(m.uncovered.len(), 1);
+        assert_eq!(m.uncovered[0].path, "config.json");
+        assert_eq!(m.uncovered[0].size, 1701);
+        assert_eq!(m.uncovered[0].blob, None);
+    }
+
+    /// parse 不填调用方的 revision: 由 fetch 层按实际参数写
+    #[test]
+    fn parse_leaves_the_revision_to_the_fetch_layer() {
+        let raw = body(&[sibling("a.bin", Some(1), Some("aa"))]);
+        assert_eq!(parse(&raw).unwrap().revision, None);
     }
 
     #[test]
