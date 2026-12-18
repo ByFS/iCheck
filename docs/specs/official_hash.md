@@ -23,8 +23,7 @@ updated: 2026-12-18T16:18:23+08:00
         "platform": "huggingface",
         "model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
         "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
-        "commit": "1589ebaad349c28fa53ee02584ff0b48c1728522",
-        "revision": "main"
+        "commit": "1589ebaad349c28fa53ee02584ff0b48c1728522"
     },
     "excludes": [
         "logs",

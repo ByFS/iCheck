@@ -22,7 +22,7 @@ E.g. <https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash?blobs=tr
 | `siblings[].rfilename` | `model-00001-of-00048.safetensors` | `files[].name`     | 仓库相对路径, 含子目录                   |
 | `siblings[].size`     | `970533624`                      | `files[].size`     | 内容字节数, 与 `lfs.size` 一致           |
 | `siblings[].lfs.sha256` | `886aebda...e4ff89`            | `files[].sha256`   | 内容 SHA-256, **只有走 LFS 的文件才有**  |
-| `siblings[].blobId`   | `8f14e45fceea167a5a36dedd4bea2543` | `uncovered[].blob` | git blob SHA-1, 只做变更指纹, 不参与完整性 |
+| `siblings[].blobId`   | `9b59a7525c7b7870bd2cbdc41a4e91fd63fcb6cb` | `uncovered[].blob` | git blob SHA-1, 只做变更指纹, 不参与完整性 |
 | `sha`                 | `1589ebaa...728522`              | `source.commit`    | 所请求 revision 的 HEAD commit, 记录基于哪一版 |
 
 `id` 字段是仓库名, 与命令行给的 `model_id` 相同, 不落盘也不参与校验

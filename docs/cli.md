@@ -301,7 +301,7 @@ ERROR: the previous check completed; re-running would re-hash every file, pass -
 
 抓取清单后拿记录里的 `source.commit` 与上游 HEAD 比对, 回答"上游有没有动过", 包括逐文件比对看不见的无哈希文件 (HF 的 `README.md`, `chat_template.jinja` 等):
 
-- 未传 `--revision` 且 commit 变了: 先打一行摘要 WARN (model id, `old8 -> new8`, tracked 的 changed / added / removed 计数, uncovered changed 计数), 再按 changed -> added -> removed, tracked 先于 uncovered 的顺序最多列 10 个名字行, 最后一行溢出指针指向 `--upstream-only`
+- 未传 `--revision` 且 commit 变了: 先打一行摘要 WARN (model id, `old8 -> new8`, tracked 的 changed, added, removed 计数, uncovered changed 计数), 再按 changed -> added -> removed, tracked 先于 uncovered 的顺序最多列 10 个名字行, 最后一行溢出指针指向 `--upstream-only`
 - 传了 `--revision`: 不打警告 (钉住是有意的), commit 照常记录
 - 只是提示: 不影响 `Result` 与退出码, 也不强制 `-f`, 被跟踪文件的哈希没变就没有重算的理由
 - tracked 指 `files[]` 里的文件, uncovered 指 `uncovered[]` 里的文件; 后者永不参与判定 (字段语义见 [official_hash](specs/official_hash.md))
@@ -309,12 +309,12 @@ ERROR: the previous check completed; re-running would re-hash every file, pass -
 警告行示意 (字段按设计稿, 具体文案以合并后的实现为准):
 
 ```bash
-WARN: upstream moved: deepseek-ai/DeepSeek-V4.1-Flash 1589ebaa -> 3e2f1b00, tracked 2 changed / 1 added / 0 removed, uncovered 1 changed
-  changed model.safetensors.index.json
-  changed chat_template.jinja
-  added   config.json
-  changed README.md (uncovered)
-  ... 6 more, run --upstream-only for the full list
+WARN: upstream moved: deepseek-ai/DeepSeek-V4.1-Flash: commit 1589ebaa -> 3e2f1b00, tracked 2 changed, 1 added, 0 removed, uncovered 1 changed
+WARN:   changed model.safetensors.index.json
+WARN:   changed chat_template.jinja
+WARN:   added   config.json
+WARN:   changed README.md
+WARN:   ... and 6 more (run --upstream-only for the full list)
 ```
 
 #### --upstream-only
