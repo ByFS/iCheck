@@ -8,6 +8,7 @@ updated: 2026-12-18T16:18:23+08:00
 - 只存放上游 API 可以获取的 Hash
 - 上游 API 获取不到的不应该出现在结构里
 - 不应该出现 null 字段
+- 1.x 兼容承诺: 新增字段一律可选, 已有字段的名称与语义不变; 读取器忽略未知字段, 旧记录始终可读
 - `source.commit` 是抓取时所请求 revision 的 HEAD commit (HuggingFace 的 `sha`; ModelScope 不暴露仓库级 commit, 字段缺省, 其逐文件 `files[].revision` 已带 commit); 存完整 commit, 日志与报告只显示前 8 位
 - `source.commit` 回答"这份记录基于上游哪一版": 上游移动时 check 打警告, 续跑被拒时错误里也带新旧 commit
 - `source.revision` 可选, 仅当用户显式传 `--revision` 时写入, 记录钉住的分支名或 commit
