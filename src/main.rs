@@ -8,6 +8,7 @@ mod generate;
 mod hashing;
 mod jsonio;
 mod log;
+mod movement;
 mod official;
 mod path;
 mod pool;
@@ -43,8 +44,14 @@ fn main() -> ExitCode {
         crate::debug!("argv: icheck {}", args.join(" "));
         crate::debug!(
             "build: {}, cores: {}, ICHECK_WORKERS: {}",
-            if cfg!(debug_assertions) { "debug (unoptimized)" } else { "release" },
-            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+            if cfg!(debug_assertions) {
+                "debug (unoptimized)"
+            } else {
+                "release"
+            },
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(0),
             std::env::var("ICHECK_WORKERS").unwrap_or_else(|_| "unset".to_string())
         );
     }
@@ -99,6 +106,9 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
     match command {
         "check" => {
             let parsed = check_args(&args[1..])?;
+            if parsed.upstream_only {
+                return upstream_only_cmd(&parsed);
+            }
             let r = cli::classify_positionals(&parsed.positional)?;
             let model = model_argument(&parsed, &r)?;
             // 多模型 = 批量: 精简输出 + 分隔线 + 总表; 单模型保持现状
@@ -234,10 +244,10 @@ impl BatchRun {
 
     /// 每个模型开始: 进度行带模型名 (上下文拼进每次重画)
     fn begin_model(&self, root: &std::path::Path, step: &str) {
-        log::set_progress_ctx(Some(format!("{}·{}", root.display(), step)));
+        log::set_progress_ctx(Some(format!("{} [{step}]", root.display())));
     }
 
-    /// 每个模型完成: `[ 3/14] <path>  ✓ PASS · 91/91 files · 3m12s`
+    /// 每个模型完成: `[ 3/14] <path>  check PASS 91/91 files, 3m12s`
     ///
     /// 序号对齐两位; 非终端环境与终端格式一致, 只是不做原地刷新
     fn done_model(&mut self, root: &std::path::Path, status: String, code: ExitCode) {
@@ -253,10 +263,10 @@ impl BatchRun {
             return;
         }
         log::raw_line("");
-        log::raw_line("──── Summary ────");
+        log::raw_line("== Summary ==");
         for (i, (root, status, code)) in self.rows.iter().enumerate() {
             log::raw_line(&format!(
-                "[{:>2}] {}  {} · exit {}",
+                "[{:>2}] {}  {}, exit {}",
                 i + 1,
                 root,
                 status,
@@ -266,18 +276,69 @@ impl BatchRun {
     }
 }
 
-/// 一步的结果文案, 完成行/总表共用: 图标 | 步 | 结论
+/// 一步的结果文案, 完成行/总表共用: 步 | 结论
 ///
-/// 结论与退出码分开: 仅集合级差异时退出 1 但结论是 WARNING, 不是 FAIL
+/// 结论与退出码分开: 仅集合级差异时退出 1 但结论是 WARNING, 不是 FAIL;
+/// 输出只用 ASCII, 老旧终端与串口控制台都能显示
 fn step_label(step: &str, code: ExitCode, verdict: report::Verdict) -> String {
     if rank_of(code) == 3 {
-        return format!("✗ {step} error");
+        return format!("{step} error");
     }
     match verdict {
-        report::Verdict::Pass => format!("✓ {step} PASS"),
-        report::Verdict::Warning => format!("⚠ {step} WARNING"),
-        report::Verdict::Fail => format!("✗ {step} FAIL({})", rank_of(code)),
+        report::Verdict::Pass => format!("{step} PASS"),
+        report::Verdict::Warning => format!("{step} WARNING"),
+        report::Verdict::Fail => format!("{step} FAIL (exit {})", rank_of(code)),
     }
+}
+
+/// `--upstream-only`: 逐模型打印上游移动报告, 退出码 0 (无移动/基线) / 1 (有移动) / 3 (错误)
+fn upstream_only_cmd(parsed: &CheckArgs) -> Result<ExitCode> {
+    if parsed.force {
+        return Err(Error::Usage(
+            "-f does not apply to --upstream-only; it never hashes the local model".to_string(),
+        ));
+    }
+    let r = cli::classify_positionals(&parsed.positional)?;
+    let model = model_argument(parsed, &r)?;
+    let batch = r.roots.len() > 1;
+    let mut worst = 0u8;
+    for root in &r.roots {
+        let block = match cli::resolve_check(root, model.as_deref(), parsed.source) {
+            Ok((model_id, platform)) => match check::run_upstream_only(
+                root,
+                platform,
+                &model_id,
+                parsed.revision.as_deref(),
+            ) {
+                Ok(out) => {
+                    worst = worst.max(out.status.exit_code());
+                    movement::render_report(&movement::Report {
+                        path: batch.then_some(root.as_path()),
+                        model_id: &model_id,
+                        commit_old: out.commit_old.as_deref(),
+                        commit_new: out.commit_new.as_deref(),
+                        diff: out.diff.as_ref(),
+                        legacy_uncovered: out.legacy_uncovered,
+                        tracked_total: out.tracked_total,
+                        uncovered_total: out.uncovered_total,
+                        status: out.status,
+                    })
+                }
+                Err(e) => {
+                    crate::error!("{e}");
+                    worst = worst.max(3);
+                    movement::render_error(batch.then_some(root.as_path()), &model_id)
+                }
+            },
+            Err(e) => {
+                crate::error!("{e}");
+                worst = worst.max(3);
+                movement::render_error(batch.then_some(root.as_path()), &root.display().to_string())
+            }
+        };
+        print!("{block}");
+    }
+    Ok(ExitCode::from(worst))
 }
 
 fn run_check_one(
@@ -297,20 +358,25 @@ fn run_check_one(
     let verdict = report::verdict_of(outcome.non_pass - outcome.missing, outcome.missing, 0);
     let mut numbers = format!("{}/{}", outcome.files_pass, outcome.files_total);
     if outcome.uncovered > 0 {
-        numbers.push_str(&format!(" · {} uncovered", outcome.uncovered));
+        numbers.push_str(&format!(", {} uncovered", outcome.uncovered));
     }
     // 单命令末尾状态行 (批量模式的行由 BatchRun 打)
     status_line(
         "check",
-        &status_detail(verdict, code, &numbers, outcome.missing, 0, outcome.uncovered, outcome.elapsed),
+        &status_detail(
+            verdict,
+            code,
+            &numbers,
+            outcome.missing,
+            0,
+            outcome.uncovered,
+            outcome.elapsed,
+        ),
     );
     Ok((code, verdict))
 }
 
-fn run_generate_one(
-    root: &std::path::Path,
-    force: bool,
-) -> Result<(ExitCode, report::Verdict)> {
+fn run_generate_one(root: &std::path::Path, force: bool) -> Result<(ExitCode, report::Verdict)> {
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = generate::run(root, force)?;
@@ -352,7 +418,7 @@ fn run_verify_one(root: &std::path::Path) -> Result<(ExitCode, report::Verdict)>
     Ok((code, verdict))
 }
 
-/// 状态行的结果段: 图标 | 结论 | 数字 | 细节 | 耗时
+/// 状态行的结果段: 结论 | 数字 | 细节 | 耗时
 ///
 /// 结论来自 verdict 而不是退出码: WARNING (集合不完整) 与 FAIL (内容损坏)
 /// 都可能退出 1, 只看退出码会把 WARNING 标成 FAIL
@@ -367,7 +433,7 @@ fn status_detail(
 ) -> String {
     let t = log::fmt_duration(elapsed);
     match verdict {
-        report::Verdict::Pass => format!("✓ PASS · {numbers} · {t}"),
+        report::Verdict::Pass => format!("PASS {numbers}, {t}"),
         report::Verdict::Warning => {
             let mut parts = Vec::new();
             if missing > 0 {
@@ -379,9 +445,9 @@ fn status_detail(
             if uncovered > 0 {
                 parts.push(format!("{uncovered} uncovered"));
             }
-            format!("⚠ WARNING · {} · {t}", parts.join(" · "))
+            format!("WARNING {}, {t}", parts.join(", "))
         }
-        report::Verdict::Fail => format!("✗ FAIL · exit {} · {t}", rank_of(code)),
+        report::Verdict::Fail => format!("FAIL exit {}, {t}", rank_of(code)),
     }
 }
 
@@ -399,11 +465,7 @@ fn status_line(step: &str, detail: &str) {
 /// 多模型取最差 (0 < 1 < 2 < 3), 传数值比较
 fn worst_of(a: ExitCode, b: ExitCode) -> ExitCode {
     let (av, bv) = (rank_of(a), rank_of(b));
-    if bv > av {
-        b
-    } else {
-        a
-    }
+    if bv > av { b } else { a }
 }
 
 /// 退出码的排序值: 按错误严重程度排, 同码同值
@@ -444,6 +506,19 @@ pub fn split_force(plan: &FlagPlan) -> bool {
 /// -f 同时传给 check 与 generate (verify 不收 -f, 现状不变)
 fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     let plan = parse_flags(args)?;
+
+    // --upstream-only 挂在 check 上: 与 -g/-v 组合直接拒绝,
+    // 单独出现时整行走只读的上游报告
+    if plan.rest.iter().any(|a| a == "--upstream-only") {
+        if plan.generate || plan.verify {
+            return Err(Error::Usage(
+                "--upstream-only only applies to check; it cannot be combined with -g or -v"
+                    .to_string(),
+            ));
+        }
+        let parsed = check_args(&plan.rest)?;
+        return upstream_only_cmd(&parsed);
+    }
 
     // 位置参数按要跑的步语义解析出根列表: check 在场时整行归 check 的形状
     // (目录们 + 可选老式 ID), 否则目录们
@@ -489,7 +564,7 @@ fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
         };
         if batch {
             let status = if labels.is_empty() {
-                "✗ error".to_string()
+                "error".to_string()
             } else {
                 labels.join(" | ")
             };
@@ -628,17 +703,26 @@ fn warn_unoptimized() {
 /// 提示用的词表
 const COMMANDS: [&str; 4] = ["check", "generate", "verify", "help"];
 const OPTIONS: [&str; 9] = [
-    "-h", "--help", "-V", "--version", "--debug", "-f", "--force", "--revision", "--source",
+    "-h",
+    "--help",
+    "-V",
+    "--version",
+    "--debug",
+    "-f",
+    "--force",
+    "--revision",
+    "--source",
 ];
 /// 来源名, 打错时用来提示
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
 /// 只在某个命令下有意义的选项, 用错了就直接说清它属于谁
-const COMMAND_ONLY: [(&str, &str); 5] = [
+const COMMAND_ONLY: [(&str, &str); 6] = [
     ("-f", "check and generate"),
     ("--force", "check and generate"),
     ("--revision", "check"),
     ("--source", "check"),
     ("--model", "check"),
+    ("--upstream-only", "check"),
 ];
 const HELP_HINT: &str = "run `icheck --help` for usage";
 
@@ -767,6 +851,8 @@ struct CheckArgs {
     source: Option<Platform>,
     model: Option<String>,
     force: bool,
+    /// 只比对上游, 不哈希本地: 报告的移动信息, 不写记录
+    upstream_only: bool,
 }
 
 fn check_args(args: &[String]) -> Result<CheckArgs> {
@@ -776,6 +862,7 @@ fn check_args(args: &[String]) -> Result<CheckArgs> {
         source: None,
         model: None,
         force: false,
+        upstream_only: false,
     };
     let mut it = args.iter();
 
@@ -805,6 +892,7 @@ fn check_args(args: &[String]) -> Result<CheckArgs> {
                 parsed.model = Some(v.clone());
             }
             "-f" | "--force" => parsed.force = true,
+            "--upstream-only" => parsed.upstream_only = true,
             // 选项跟在位置参数后面时最容易打错, 不能默默当成路径收下
             other if other.starts_with('-') => return Err(unknown_option("check", other)),
             other => parsed.positional.push(other.to_string()),
@@ -848,15 +936,26 @@ fn print_help() {
     println!("Usage:");
     println!("  icheck -cgv [<dir>...] [--model <id>] [--source <name>] [--revision <rev>] [-f]");
     println!("  icheck --check --generate --verify [<dir>...] ...");
-    println!("  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
+    println!(
+        "  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]"
+    );
+    println!(
+        "  icheck check --upstream-only [<dir>...] [--model <id>] [--source <name>] [--revision <rev>]"
+    );
     println!("  icheck generate [<dir>...] [-f|--force]");
     println!("  icheck verify [<dir>...]");
     println!();
     println!("Defaults:");
-    println!("  <dir>             one or more model directories; without any the current directory");
-    println!("                    is used, or the nearest parent holding .iCheck. the model id for");
+    println!(
+        "  <dir>             one or more model directories; without any the current directory"
+    );
+    println!(
+        "                    is used, or the nearest parent holding .iCheck. the model id for"
+    );
     println!("                    check comes from the record, else from the last two path parts");
-    println!("  --model <id>      an explicit <author>/<model> (single directory only), overriding the record");
+    println!(
+        "  --model <id>      an explicit <author>/<model> (single directory only), overriding the record"
+    );
     println!("  --source          the platform recorded there, else ms");
     println!();
     println!("Steps (run in this order no matter how you write them):");
@@ -878,13 +977,20 @@ fn print_help() {
     println!("  -h, --help      show this help");
     println!("  -V, --version   show the version");
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
-    println!("  --info          show all INFO lines (batch and pipeline modes trim them by default)");
+    println!(
+        "  --info          show all INFO lines (batch and pipeline modes trim them by default)"
+    );
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
     println!("  --model <id>    check: explicit <author>/<model>, overriding the record; the");
     println!("                  bare positional form still works but is deprecated");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
+    println!("  --upstream-only check: report upstream commit and file movement without reading");
+    println!("                  the local model; exits 0 (unchanged/baseline), 1 (changed),");
+    println!("                  3 (error)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
-    println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");
+    println!(
+        "                  generate: re-anchor even if an anchor exists or the official check has not fully passed"
+    );
     println!();
     println!("Combined steps stop at the first non-zero exit code; in a -cgv run");
     println!("-f goes to both check and generate, and <path> is shared by all steps.");

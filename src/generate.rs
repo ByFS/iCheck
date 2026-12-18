@@ -22,7 +22,10 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
     anchor::ensure_state_dirs(root)?;
     let official_path = anchor::official_path(root);
     let official: OfficialHash = jsonio::load(&official_path)?.ok_or_else(|| {
-        Error::Data(format!("{} not found, run check first", official_path.display()))
+        Error::Data(format!(
+            "{} not found, run check first",
+            official_path.display()
+        ))
     })?;
 
     crate::info!(
@@ -52,7 +55,10 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
         .collect();
     if !bad.is_empty() {
         if !force {
-            let rows: Vec<Row> = bad.iter().map(|f| Row::new(f.check.tag(), &f.name)).collect();
+            let rows: Vec<Row> = bad
+                .iter()
+                .map(|f| Row::new(f.check.tag(), &f.name))
+                .collect();
             crate::info!("Checking model");
             crate::log::blank();
             if crate::report::print_rows(&rows) > 0 {
@@ -69,14 +75,25 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
             crate::log::blank();
             crate::warn!("Refusing to anchor: the official check has not fully passed");
             crate::warn!("Re-run with -f to anchor anyway");
-            return Ok(Outcome { non_pass: bad.len(), files_anchored: 0, elapsed: started.elapsed() });
+            return Ok(Outcome {
+                non_pass: bad.len(),
+                files_anchored: 0,
+                elapsed: started.elapsed(),
+            });
         }
 
-        // -f 放开前置, 但要让人看清哪些文件没有官方背书、后果是什么
-        let rows: Vec<Row> = bad.iter().map(|f| Row::new(f.check.tag(), &f.name)).collect();
+        // -f 放开前置, 但要让人看清哪些文件没有官方背书, 后果是什么
+        let rows: Vec<Row> = bad
+            .iter()
+            .map(|f| Row::new(f.check.tag(), &f.name))
+            .collect();
         crate::warn!(
             "-f, skipping the official check ({} not passed)",
-            format!("{} of {}", bad.len(), crate::report::files(official.files.len()))
+            format!(
+                "{} of {}",
+                bad.len(),
+                crate::report::files(official.files.len())
+            )
         );
         crate::log::blank();
         if crate::report::print_rows(&rows) > 0 {
@@ -190,5 +207,9 @@ pub fn run(root: &Path, force: bool) -> Result<Outcome> {
     }
     crate::report::print_summary(&pairs, if failed == 0 { "PASS" } else { "FAIL" });
 
-    Ok(Outcome { non_pass: failed, files_anchored: anchor_hash.files.len(), elapsed: started.elapsed() })
+    Ok(Outcome {
+        non_pass: failed,
+        files_anchored: anchor_hash.files.len(),
+        elapsed: started.elapsed(),
+    })
 }

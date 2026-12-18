@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09T18:40:00+08:00
-updated: 2026-12-11T14:25:00+08:00
+updated: 2026-12-18T16:52:58+08:00
 ---
 
 # NOTES
@@ -98,11 +98,11 @@ updated: 2026-12-11T14:25:00+08:00
 ## 输出分级与批量精简 (8ce4174, 状态行由 a1080d6 统一)
 
 - 双流契约未动: 报告仍走 stdout, 日志仍走 stderr; 精简只发生在批量/管道 (步数 >1 或目录数 >1), 单命令单模型逐字节不变
-- 精简内容: stdout 省 `[PASS]` 行; stderr 关普通 INFO, 保留 WARN/ERROR; a1080d6 起取消 `==== Root ====` 分隔线, 改每模型完成行 `[ n] <path>  <status>`, 总表 `──── Summary ────` 每模型一行
+- 精简内容: stdout 省 `[PASS]` 行; stderr 关普通 INFO, 保留 WARN/ERROR; a1080d6 起取消 `==== Root ====` 分隔线, 改每模型完成行 `[ n] <path>  <status>`, 总表 `== Summary ==` 每模型一行
 - `--info` / `--debug` 显式优先于精简: 恢复的是 INFO 行, **不恢复 `[PASS]` 行也不去掉总表** — 想要逐字节旧输出就老老实实单命令单模型跑
-- a1080d6 统一状态语言: `✓ PASS` / `⚠ WARNING` / `✗ FAIL(n)` / `✗ error`, 结论按 verdict 判, 不看退出码, 完成行与总表行同列; 管道多步竖线串联 `✓ generate PASS | ✓ verify PASS`
-- 硬错误总表形态: 管道 (labels 空) 记 `✗ error`, 子命令记 `✗ <步> error`, 原因在 ERROR 行; 守卫拒绝不打状态行
-- 进度行是终端专属的结构输出, 不过 INFO 过滤, 批量下照常绘制, 行首带 `<path>·<step>` 上下文
+- a1080d6 统一状态语言, issue #30 起只用 ASCII: `PASS` / `WARNING` / `FAIL (exit n)` / `error`, 结论按 verdict 判, 不看退出码, 完成行与总表行同列; 管道多步竖线串联 `generate PASS | verify PASS`
+- 硬错误总表形态: 管道 (labels 空) 记 `error`, 子命令记 `<步> error`, 原因在 ERROR 行; 守卫拒绝不打状态行
+- 进度行是终端专属的结构输出, 不过 INFO 过滤, 批量下照常绘制, 行首带 `<path> [<step>]` 上下文, 内容以 `running` 开头
 
 坑: 脚本里若靠 `[PASS]` 行统计通过文件数, 批量模式会数到 0 — 用摘要块的 `Passed:` 行代替
 
@@ -120,12 +120,29 @@ updated: 2026-12-11T14:25:00+08:00
 
 ## WARNING 不等于 FAIL
 
-只有缺失/多余时退出码是 1, 与内容不符的 FAIL 共用 1, 但结论不同: 状态行与批量完成行必须按 verdict 渲染 (`⚠ WARNING` vs `✗ FAIL(2)`)
+只有缺失/多余时退出码是 1, 与内容不符的 FAIL 共用 1, 但结论不同: 状态行与批量完成行必须按 verdict 渲染 (`WARNING` vs `FAIL (exit 2)`)
 
-坑: 早期实现从退出码反推状态, 报告写着 `Result: WARNING` 而状态行是 `✗ FAIL · exit 1`
+坑: 早期实现从退出码反推状态, 报告写着 `Result: WARNING` 而状态行是 `FAIL exit 1`
 
 ## 模型 ID 的入口只有 --model
 
-位置参数第二个以前兼作显式模型 ID, 但它与"第二个模型目录"无法区分: ID 恰好是本地存在的路径时会被当成多模型, 同一个模型跑两遍并撞已完成守卫。现在显式 ID 走 `--model`, 老写法保留一个版本并打弃用警告, 位置参数里的重复目录按规范路径去重
+位置参数第二个以前兼作显式模型 ID, 但它与"第二个模型目录"无法区分: ID 恰好是本地存在的路径时会被当成多模型, 同一个模型跑两遍并撞已完成守卫; 现在显式 ID 走 `--model`, 老写法保留一个版本并打弃用警告, 位置参数里的重复目录按规范路径去重
 
 坑: 文档曾示范 `icheck c deepseek-ai/X deepseek-ai/X` (路径 + 同名 ID), 这个写法正是歧义的触发点
+
+## 上游 commit 写进记录 (issue #32)
+
+- `official_hash.json` 的 `source.commit` 记抓取时上游仓库 HEAD 的 commit: HuggingFace 用 `sha`; ModelScope 不暴露仓库级 commit, 字段缺省 (逐文件 `files[].revision` 已带 commit)
+- 上游移动时 check 打 `WARN: upstream moved: commit <old8> -> <new8>`; 只给可见性, 不改续跑判定 (判定看逐文件哈希)
+- 续跑被拒时错误里附 `(commit <old8> -> <new8>)`, 用户能直接定位上游哪一版到哪一版
+- 这补上了 HF 的盲区: README/jinja 等没有内容哈希的条目不进清单, 逐文件比对看不见它们的更新, 只有仓库 commit 能暴露
+- 旧记录没有该字段时反序列化为 None, 兼容; 缺省时不落盘 null (记录约定不允许 null 字段)
+
+## 上游变更检测 (issue #36, 设计已定稿, 待合并核对实现)
+
+- 记录层扩展: `source.commit` (所请求 revision 的 HEAD, 显示前 8 位), `source.revision` (仅 `--revision` 时写), `uncovered[]` (`{ path, size, blob? }`; blob 是平台 git blob SHA-1, 只做变更指纹, 永不参与完整性/Result)
+- 警告: commit 变化且未传 `--revision` 时一行 WARN (model id, old8 -> new8, tracked changed / added / removed, uncovered changed), 随后最多 10 个文件名, 超出指向 `--upstream-only`; 不影响 `Result` 与退出码, 不强制 `-f`
+- 续跑: tracked sha256 全一致即可续跑, commit 移动本身不算差异; 拒绝时错误带 commit 范围
+- `--upstream-only` (check, 含 `-c` / `--check`): 只抓清单 diff, 不读本地文件; 退出码 0 无移动 / 1 有移动 / 3 错误, 批量取最差; 无旧记录打印基线退出 0; `-g` / `-v` 拒绝
+- 已定稿 (设计): 警告 = 摘要行 + 最多 10 个名字行 (changed -> added -> removed, tracked 先于 uncovered) + 溢出指针; `-c` / `--check` 接受 `--upstream-only`; "已完成"与 exclude 变更守卫不生效, 有记录时用记录 `excludes` 过滤当前清单 (与当前不同打一行提示), BASELINE 用当前清单; 批量每模型一块, 块前打 `Model: <path>`, 退出码取最差; `ERROR` 报告只打 `Upstream` 与 `Status: ERROR`; `source.revision` 仅 `--revision` 时原样写入, 默认分支不写; 新记录 `uncovered` 恒存在 (可为空数组)
+- 已核对实现 (3d5390f): `warn_lines` / `render_report` 与本文档逐字符一致 (含 `WARN:` 前缀与对齐空格); 补充记录未在初稿覆盖的形态: 旧记录 `Uncovered: not recorded`, BASELINE 的 `Tracked: N files` / `Uncovered: N files`, 旧记录 commit 行的 `(record has no commit)` 注记, ERROR 的 `Upstream` 是模型 ID 或路径

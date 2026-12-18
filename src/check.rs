@@ -10,6 +10,7 @@ use crate::exclude;
 use crate::gate::{self, Gate, Governor};
 use crate::hashing::{self, Algorithm};
 use crate::jsonio;
+use crate::movement;
 use crate::official::{self, CheckState, FileEntry, OfficialHash};
 use crate::report::{self, Row};
 use crate::upstream::{self, Manifest, Platform};
@@ -132,7 +133,10 @@ pub fn run(
 
     let fetch_started = Instant::now();
     let manifest = upstream::fetch(platform, model_id, revision)?;
-    crate::debug!("fetch finished in {} ms", fetch_started.elapsed().as_millis());
+    crate::debug!(
+        "fetch finished in {} ms",
+        fetch_started.elapsed().as_millis()
+    );
 
     // 总数含未覆盖条目: 先给"上游清单有多大", 未覆盖的哪些文件在后面逐行列出
     crate::info!(
@@ -142,20 +146,36 @@ pub fn run(
 
     // 排除清单命中上游清单的条目不进基线, 也不计 missing;
     // 与"没给哈希"同为口径问题, 数量单独 WARN 让人看见
-    let entries: Vec<upstream::Entry> = manifest
-        .entries
+    //
+    // 过滤只发生一次: 报告 (path 列表), 记录层 (files 与 uncovered 指纹) 和
+    // 移动警告的 diff 都基于这份结果, 三处不会各算一套
+    let filtered = filter_manifest(&manifest, &excludes);
+    let excluded = manifest.entries.len() - filtered.entries.len();
+    let uncovered_records: Vec<official::UncoveredRecord> = filtered
+        .uncovered
         .iter()
-        .filter(|e| !exclude::is_excluded(&e.name, &excludes))
-        .cloned()
+        .map(|u| official::UncoveredRecord {
+            path: u.path.clone(),
+            size: u.size,
+            blob: u.blob.clone(),
+        })
         .collect();
-    let excluded = manifest.entries.len() - entries.len();
-    // 上游没给哈希的文件同样按排除清单过滤: 既不进基线, 也不出现在报告里
-    let uncovered: Vec<String> = manifest
-        .uncovered_names
-        .iter()
-        .filter(|name| !exclude::is_excluded(name, &excludes))
-        .cloned()
-        .collect();
+    let uncovered: Vec<String> = uncovered_records.iter().map(|u| u.path.clone()).collect();
+
+    // 上游移动给可见性, 不改变续跑判定 (判定看逐文件哈希);
+    // README/jinja 这类没有内容哈希的条目在 HF 上不入 tracked 清单,
+    // 只有 commit 与 blob 指纹能暴露它们的更新; 钉了 --revision 就不警告,
+    // 那是用户自己选的旧快照
+    if let Some(p) = &prev
+        && revision.is_none()
+        && commit_moved(p, &filtered)
+    {
+        let diff = official::diff_upstream(p, &filtered);
+        for line in movement::warn_lines(model_id, &diff) {
+            crate::warn!("{line}");
+        }
+    }
+
     if excluded > 0 {
         crate::warn!(
             "{} are excluded by the exclude list, they are not in the baseline",
@@ -171,8 +191,15 @@ pub fn run(
     let mut state = if resuming {
         let p = prev.as_ref().unwrap();
         // 跨快照不能续跑: 已记录的 pass/fail 属于旧快照, 续下去没有意义
-        verify_same_snapshot(p, &manifest)?;
-        let mut s = OfficialHash::new(platform, model_id, &entries, excludes.clone());
+        verify_same_snapshot(p, &filtered)?;
+        let mut s = OfficialHash::new(
+            platform,
+            model_id,
+            &filtered,
+            &filtered.entries,
+            uncovered_records,
+            excludes.clone(),
+        );
         let old: HashMap<&str, CheckState> =
             p.files.iter().map(|f| (f.name.as_str(), f.check)).collect();
         for f in s.files.iter_mut() {
@@ -184,7 +211,14 @@ pub fn run(
         s.fetched_at = p.fetched_at.clone();
         s
     } else {
-        OfficialHash::new(platform, model_id, &entries, excludes.clone())
+        OfficialHash::new(
+            platform,
+            model_id,
+            &filtered,
+            &filtered.entries,
+            uncovered_records,
+            excludes.clone(),
+        )
     };
 
     // 建任务: 续跑时只有 pass 且本地大小仍与记录一致的才跳过, 其余一律重算
@@ -216,7 +250,10 @@ pub fn run(
     crate::log::blank();
     crate::info!("Checking model");
     if skipped > 0 {
-        crate::info!("Resume: {skipped} already passed, {} to verify", tasks.len());
+        crate::info!(
+            "Resume: {skipped} already passed, {} to verify",
+            tasks.len()
+        );
     }
 
     let mut details: HashMap<usize, Vec<String>> = HashMap::new();
@@ -237,6 +274,91 @@ pub fn run(
         uncovered: uncovered.len(),
         elapsed: started.elapsed(),
     })
+}
+
+/// `--upstream-only` 的结果, 只读: 不建基线, 不写记录, 不算哈希
+pub struct UpstreamOnly {
+    /// BASELINE 时为 None; 有记录时给出 tracked 与 uncovered 的差异
+    pub diff: Option<official::UpstreamDiff>,
+    pub status: movement::UpstreamStatus,
+    pub commit_old: Option<String>,
+    pub commit_new: Option<String>,
+    /// 过滤后的清单总量, BASELINE 报告要用
+    pub tracked_total: usize,
+    pub uncovered_total: usize,
+    /// 旧记录没有 uncovered 指纹时, 未覆盖段不参与差异
+    pub legacy_uncovered: bool,
+}
+
+/// 只比对上游, 不碰本地文件: 不遍历, 不哈希, 不写记录
+///
+/// 有旧记录时按记录里的排除清单过滤当前清单: 本地改排除清单不该被报成
+/// 上游的新增或删除; 两边不一致时在报告前提示一行
+pub fn run_upstream_only(
+    root: &Path,
+    platform: Platform,
+    model_id: &str,
+    revision: Option<&str>,
+) -> Result<UpstreamOnly> {
+    let state_path = official::path_in(root);
+    let prev: Option<OfficialHash> = jsonio::load(&state_path)?;
+    let current_excludes = exclude::load(root)?;
+    let excludes = match &prev {
+        Some(p) if p.excludes != current_excludes => {
+            crate::warn!("exclude list differs from the record, comparing with the recorded list");
+            p.excludes.clone()
+        }
+        Some(p) => p.excludes.clone(),
+        None => current_excludes,
+    };
+
+    let manifest = upstream::fetch(platform, model_id, revision)?;
+    let filtered = filter_manifest(&manifest, &excludes);
+    let (diff, status) = match &prev {
+        None => (None, movement::UpstreamStatus::Baseline),
+        Some(p) => {
+            let d = official::diff_upstream(p, &filtered);
+            let s = movement::status_of(Some(p), Some(&d));
+            (Some(d), s)
+        }
+    };
+    Ok(UpstreamOnly {
+        diff,
+        status,
+        commit_old: prev.as_ref().and_then(|p| p.source.commit.clone()),
+        commit_new: filtered.commit.clone(),
+        tracked_total: filtered.entries.len(),
+        uncovered_total: filtered.uncovered.len(),
+        legacy_uncovered: prev.as_ref().is_some_and(|p| p.uncovered.is_none()),
+    })
+}
+
+/// 按排除清单过滤清单: entries 与 uncovered 用同一份清单, 两个集合同源
+fn filter_manifest(manifest: &Manifest, excludes: &[String]) -> Manifest {
+    Manifest {
+        commit: manifest.commit.clone(),
+        revision: manifest.revision.clone(),
+        entries: manifest
+            .entries
+            .iter()
+            .filter(|e| !exclude::is_excluded(&e.name, excludes))
+            .cloned()
+            .collect(),
+        uncovered: manifest
+            .uncovered
+            .iter()
+            .filter(|u| !exclude::is_excluded(&u.path, excludes))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// 记录里的旧 commit 与本次清单的 commit 都已知且不同
+fn commit_moved(prev: &OfficialHash, manifest: &Manifest) -> bool {
+    matches!(
+        (prev.source.commit.as_deref(), manifest.commit.as_deref()),
+        (Some(old), Some(new)) if old != new
+    )
 }
 
 /// 结果报告, 跳过重算的路径和正常跑完的路径共用
@@ -281,10 +403,7 @@ fn report(
     if shown > 0 {
         println!();
     }
-    let mut pairs = vec![
-        ("Files", total.to_string()),
-        ("Passed", pass.to_string()),
-    ];
+    let mut pairs = vec![("Files", total.to_string()), ("Passed", pass.to_string())];
     // 缺失单独一行: 它说明集合不完整, 而不是内容损坏
     if missing > 0 {
         pairs.push(("Missing", missing.to_string()));
@@ -300,9 +419,18 @@ fn report(
 
 /// 续跑前确认上游快照没变, 按哈希清单比对, 不依赖平台的 revision 语义
 fn verify_same_snapshot(prev: &OfficialHash, manifest: &Manifest) -> Result<()> {
+    // 新旧 commit 已知且不同时附在错误里: 用户能直接看出上游移动了哪一版到哪一版
+    let range = match (prev.source.commit.as_deref(), manifest.commit.as_deref()) {
+        (Some(old), Some(new)) if old != new => format!(
+            " (commit {} -> {})",
+            movement::short_commit(old),
+            movement::short_commit(new)
+        ),
+        _ => String::new(),
+    };
     if prev.files.len() != manifest.entries.len() {
         return Err(Error::Upstream(format!(
-            "manifest entry count changed from {} to {}, cannot resume; check --revision, or delete official_hash.json and start over",
+            "manifest entry count changed from {} to {}{range}, cannot resume; check --revision, or delete official_hash.json and start over",
             prev.files.len(),
             manifest.entries.len()
         )));
@@ -313,13 +441,13 @@ fn verify_same_snapshot(prev: &OfficialHash, manifest: &Manifest) -> Result<()> 
         match prev_map.remove(e.name.as_str()) {
             None => {
                 return Err(Error::Upstream(format!(
-                    "upstream added {}, cannot resume; check --revision, or delete official_hash.json and start over",
+                    "upstream added {}{range}, cannot resume; check --revision, or delete official_hash.json and start over",
                     e.name
                 )));
             }
             Some(p) if p.sha256 != e.sha256 => {
                 return Err(Error::Upstream(format!(
-                    "upstream changed: sha256 of {} differs from the record, cannot resume; check --revision, or delete official_hash.json and start over",
+                    "upstream changed: sha256 of {} differs from the record{range}, cannot resume; check --revision, or delete official_hash.json and start over",
                     e.name
                 )));
             }
@@ -337,7 +465,10 @@ fn run_tasks(
     details: &mut HashMap<usize, Vec<String>>,
 ) -> Result<usize> {
     let workers = gate::max_workers();
-    let largest = tasks.iter().max_by_key(|t| t.size).map(|t| t.path.as_path());
+    let largest = tasks
+        .iter()
+        .max_by_key(|t| t.size)
+        .map(|t| t.path.as_path());
     let started = Instant::now();
     gate::report_rates(largest, Algorithm::Sha256, workers);
     let gate = Gate::new(1);
@@ -418,7 +549,6 @@ fn run_tasks(
                     governor.rate_bps(),
                 );
             }
-
         }
 
         crate::log::set_progress(None);
@@ -435,9 +565,10 @@ fn evaluate(path: &Path, want_size: u64, want_sha: &str, progress: &AtomicU64) -
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Verdict::plain(CheckState::Missing),
         Err(e) => Verdict::with_detail(CheckState::Unreadable, vec![format!("Reason: {e}")]),
-        Ok(m) if !m.is_file() => {
-            Verdict::with_detail(CheckState::Unreadable, vec!["Reason: not a regular file".into()])
-        }
+        Ok(m) if !m.is_file() => Verdict::with_detail(
+            CheckState::Unreadable,
+            vec!["Reason: not a regular file".into()],
+        ),
         // 大小不符直接判失败, 不再算哈希
         Ok(m) if m.len() != want_size => Verdict::with_detail(
             CheckState::Fail,
