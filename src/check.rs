@@ -163,12 +163,18 @@ pub fn run(
         .collect();
     let excluded = manifest.entries.len() - entries.len();
     // 上游没给哈希的文件同样按排除清单过滤: 既不进基线, 也不出现在报告里
-    let uncovered: Vec<String> = manifest
-        .uncovered_names
+    // 一份过滤结果同时供报告 (path 列表) 与记录层 (指纹) 使用
+    let uncovered_records: Vec<official::UncoveredRecord> = manifest
+        .uncovered
         .iter()
-        .filter(|name| !exclude::is_excluded(name, &excludes))
-        .cloned()
+        .filter(|u| !exclude::is_excluded(&u.path, &excludes))
+        .map(|u| official::UncoveredRecord {
+            path: u.path.clone(),
+            size: u.size,
+            blob: u.blob.clone(),
+        })
         .collect();
+    let uncovered: Vec<String> = uncovered_records.iter().map(|u| u.path.clone()).collect();
     if excluded > 0 {
         crate::warn!(
             "{} are excluded by the exclude list, they are not in the baseline",
@@ -188,8 +194,9 @@ pub fn run(
         let mut s = OfficialHash::new(
             platform,
             model_id,
-            manifest.commit.clone(),
+            &manifest,
             &entries,
+            uncovered_records,
             excludes.clone(),
         );
         let old: HashMap<&str, CheckState> =
@@ -206,8 +213,9 @@ pub fn run(
         OfficialHash::new(
             platform,
             model_id,
-            manifest.commit.clone(),
+            &manifest,
             &entries,
+            uncovered_records,
             excludes.clone(),
         )
     };

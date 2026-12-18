@@ -167,31 +167,47 @@ pub struct Entry {
     pub sha256: String,
 }
 
+/// 上游没给内容哈希 (或大小) 的条目: 没有可校验的内容哈希, 只能用 blob 指纹做变更检测
+#[derive(Clone, Debug)]
+pub struct Uncovered {
+    /// 仓库相对路径, POSIX 分隔符, 含子目录
+    pub path: String,
+    /// 上游报的字节数; 上游没给 size 时为 0 (HF 的个别条目)
+    pub size: u64,
+    /// git blob 的 SHA-1 (HF 的 blobId); 上游不给时为 None
+    pub blob: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Manifest {
     /// 上游仓库 HEAD 的 commit; 平台不给时为 None (ModelScope 只在逐文件 revision 上给)
     pub commit: Option<String>,
+    /// 抓取时调用方指定的 revision (分支或 commit); 未指定时为 None
+    pub revision: Option<String>,
     pub entries: Vec<Entry>,
-    /// 上游没给内容 SHA-256 或大小的条目名, 这些文件不进基准
+    /// 上游没给内容 SHA-256 或大小的条目, 这些文件不进基准
     ///
-    /// 保留名字而不是只留个数: 报告要逐行列出哪些文件没被官方校验覆盖,
-    /// 用户才能判断这次 PASS 的范围有多大
+    /// 保留路径/大小/blob 指纹而不是只留个数: 记录层据此计算未覆盖文件的变更,
+    /// 报告也要逐行列出哪些文件没被官方校验覆盖, 用户才能判断这次 PASS 的范围有多大
     ///
     /// ModelScope 上这个数实测是 0, HuggingFace 上会是三分之一到一半 —— 差别太大,
     /// 所以它必须能被看见, 不能只藏在 --debug 里
-    pub uncovered_names: Vec<String>,
+    pub uncovered: Vec<Uncovered>,
 }
 
 impl Manifest {
     /// 未覆盖条目数
     pub fn uncovered(&self) -> usize {
-        self.uncovered_names.len()
+        self.uncovered.len()
     }
 }
 
 pub fn fetch(platform: Platform, model_id: &str, revision: Option<&str>) -> Result<Manifest> {
-    match platform {
-        Platform::ModelScope => modelscope::fetch(model_id, revision),
-        Platform::HuggingFace => huggingface::fetch(model_id, revision),
-    }
+    let mut manifest = match platform {
+        Platform::ModelScope => modelscope::fetch(model_id, revision)?,
+        Platform::HuggingFace => huggingface::fetch(model_id, revision)?,
+    };
+    // 只有调用方真的钉了 revision 才记; 平台默认分支不落盘
+    manifest.revision = revision.map(str::to_string);
+    Ok(manifest)
 }

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::http;
-use super::{resolved_base, Entry, Manifest, Platform};
+use super::{resolved_base, Entry, Manifest, Platform, Uncovered};
 use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
@@ -76,7 +76,7 @@ fn parse(body: &str) -> Result<Manifest> {
 
     let raw = data.files.len();
     let mut entries = Vec::new();
-    let mut uncovered_names = Vec::new();
+    let mut uncovered = Vec::new();
     let mut no_hash = 0usize;
     let mut dirs = 0usize;
     for item in data.files {
@@ -97,7 +97,12 @@ fn parse(body: &str) -> Result<Manifest> {
             Some(s) if !s.trim().is_empty() => s.trim().to_ascii_lowercase(),
             _ => {
                 no_hash += 1;
-                uncovered_names.push(item.path.clone());
+                uncovered.push(Uncovered {
+                    path: item.path,
+                    size: item.size,
+                    // ModelScope 不给 blob 指纹
+                    blob: None,
+                });
                 continue;
             }
         };
@@ -124,7 +129,8 @@ fn parse(body: &str) -> Result<Manifest> {
         entries,
         // ModelScope 不暴露仓库级 commit; 逐文件的 revision 已进 entries
         commit: None,
-        uncovered_names,
+        revision: None,
+        uncovered,
     })
 }
 
@@ -188,7 +194,19 @@ mod tests {
         assert_eq!(m.entries.len(), 1);
         assert_eq!(m.entries[0].name, "kept.txt");
         assert_eq!(m.uncovered(), 3);
-        assert_eq!(m.uncovered_names, ["none.txt", "empty.txt", "blank.txt"]);
+        let paths: Vec<&str> = m.uncovered.iter().map(|u| u.path.as_str()).collect();
+        assert_eq!(paths, ["none.txt", "empty.txt", "blank.txt"]);
+        // ModelScope 不给 blob 指纹; size 照记
+        assert!(m.uncovered.iter().all(|u| u.blob.is_none()));
+        assert_eq!(m.uncovered[0].size, 1);
+    }
+
+    /// ModelScope 不给仓库级 commit, parse 也不填调用方 revision (由 fetch 层写)
+    #[test]
+    fn has_no_repo_commit_or_revision() {
+        let m = parse(&body(&[blob("a.txt")])).unwrap();
+        assert_eq!(m.commit, None);
+        assert_eq!(m.revision, None);
     }
 
     /// revision 缺失落成空串, 不 panic
