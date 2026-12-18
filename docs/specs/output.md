@@ -1,6 +1,6 @@
 ---
 created: 2026-12-11T10:30:00+08:00
-updated: 2026-12-11T10:30:00+08:00
+updated: 2026-12-18T16:52:58+08:00
 ---
 
 # output
@@ -88,6 +88,46 @@ generate FAIL exit 1, 0.0s
 - 管道跑多步时, `<status>` 用竖线串联各步结果: `generate PASS | verify PASS`
 - 硬错误在总表里的形态: 子命令批量记 `<步> error`, 管道形态 (labels 为空) 记 `error`, 原因在 `ERROR` 行
 - 退出码是各模型取最差 (0 < 1 < 2 < 3), 命令级错误 (解析/用法) 在循环前中止, 不产完成行与总表
+
+## --upstream-only 报告
+
+`--upstream-only` 只抓清单做上游 diff, 不读本地文件; 报告走 stdout, 全 ASCII, 与统一输出语言一致:
+
+```txt
+Upstream: deepseek-ai/DeepSeek-V4.1-Flash-1214
+Commit:   1589ebaa -> 3e2f1b00
+Tracked:  2 changed, 1 added, 0 removed
+  changed model.safetensors.index.json
+  changed chat_template.jinja
+  added   config.json
+Uncovered: 1 changed, 0 added, 0 removed
+  changed README.md
+Status:   CHANGED
+```
+
+- `Upstream`: model id; `ERROR` 时打模型 ID 或路径
+- `Commit`: `old8 -> new8`, 只显示前 8 位; 旧记录没有旧 commit 时给 `<new8> (record has no commit)`; 没有旧记录时只有新 commit
+- `Tracked` / `Uncovered`: 有记录时给计数行 (`N changed, N added, N removed`), 随后列完整文件名, 不截断; tracked 指 `files[]`, uncovered 指 `uncovered[]`
+- 旧记录没有 uncovered 指纹时, `Uncovered` 段打 `not recorded`, 不写 0, 也不列名字
+- BASELINE 时 `Tracked` / `Uncovered` 两行是清单量 (`N file` / `N files`), 不是 changed / added / removed 计数:
+
+```txt
+Upstream: deepseek-ai/DeepSeek-V4.1-Flash
+Commit:   3e2f1b00
+Tracked:  90 files
+Uncovered: 37 files
+Status:   BASELINE
+```
+
+- `Status`: `UNCHANGED` / `CHANGED` / `BASELINE` / `ERROR`
+- 退出码: `UNCHANGED` 与 `BASELINE` 为 0, `CHANGED` 为 1, `ERROR` 为 3
+- 批量: 每个模型一块, 块前打一行 `Model: <path>`, 顺序即参数顺序, 整体退出码取最差
+- `ERROR` 时报告只打 `Upstream` 与 `Status: ERROR`, 明细仍在 stderr, 退出码 3:
+
+```txt
+Upstream: deepseek-ai/DeepSeek-V4.1-Flash
+Status:   ERROR
+```
 
 ## 进度行
 
