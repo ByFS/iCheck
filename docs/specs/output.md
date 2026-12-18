@@ -1,6 +1,6 @@
 ---
 created: 2026-12-11T10:30:00+08:00
-updated: 2026-12-11T10:30:00+08:00
+updated: 2026-12-18T16:18:23+08:00
 ---
 
 # output
@@ -88,6 +88,29 @@ generate FAIL exit 1, 0.0s
 - 管道跑多步时, `<status>` 用竖线串联各步结果: `generate PASS | verify PASS`
 - 硬错误在总表里的形态: 子命令批量记 `<步> error`, 管道形态 (labels 为空) 记 `error`, 原因在 `ERROR` 行
 - 退出码是各模型取最差 (0 < 1 < 2 < 3), 命令级错误 (解析/用法) 在循环前中止, 不产完成行与总表
+
+## --upstream-only 报告
+
+`--upstream-only` 只抓清单做上游 diff, 不读本地文件; 报告走 stdout, 全 ASCII, 与统一输出语言一致:
+
+```txt
+Upstream: deepseek-ai/DeepSeek-V4.1-Flash-1214
+Commit:   1589ebaa -> 3e2f1b00
+Tracked:  2 changed, 1 added, 0 removed
+  changed model.safetensors.index.json
+  changed chat_template.jinja
+  added   config.json
+Uncovered: 1 changed, 0 added, 0 removed
+  changed README.md
+Status:   CHANGED
+```
+
+- `Upstream`: model id
+- `Commit`: `old8 -> new8`, 只显示前 8 位; 没有旧记录时只有新 commit (基线)
+- `Tracked` / `Uncovered`: 计数行, 随后列完整文件名, 不截断; tracked 指 `files[]`, uncovered 指 `uncovered[]`
+- `Status`: `UNCHANGED` / `CHANGED` / `BASELINE` / `ERROR`
+- 退出码: `UNCHANGED` 与 `BASELINE` 为 0, `CHANGED` 为 1, `ERROR` 为 3; 批量按模型逐个比对, 整体取最差
+- 没有旧记录时打印基线, `Commit` 行只有新 commit, `Status: BASELINE`, 退出码 0
 
 ## 进度行
 

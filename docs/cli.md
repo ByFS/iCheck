@@ -188,7 +188,7 @@ running 12/90 files, 68.42/510.31 GB (13.4%)  3.53 GB/s  ETA 2m05s, 8 workers
 `check` 命令请求上游清单并在模型目录中生成官方 Hash, 然后逐个校验本地文件
 
 ```bash
-./icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f | --force]
+./icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f | --force] [--upstream-only]
 ```
 
 source
@@ -280,8 +280,7 @@ INFO: Upstream manifest: 89 files
 
 - 每条判定结果确定后立即写回 `official_hash.json` 的 `files[].check` 并把整个文件原子重写刷盘, 中断后重跑会跳过已经通过的
 - 续跑只发生在"上次没跑完"(存在 `pending` 条目)且未加 `-f` 时; 上次已跑完则先提示退出, 加 `-f` / `--force` 才全量重验
-- 上游快照变了(条目数不同, 或某个文件的 sha256 变了)会拒绝续跑, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始; 错误里带 `(commit <old8> -> <new8>)` 便于定位上游版本
-- 记录里有 `source.commit` 且上游 HEAD 移动时, check 打 `WARN: upstream moved: commit <old8> -> <new8>`; 这只是提示, 被跟踪文件的哈希没变就照常续跑 (HF 上 README/jinja 这类无哈希文件的更新只有这条警告看得见)
+- 续跑判定只看被跟踪文件的 sha256: 全部一致就允许续跑 (commit 移动本身不算差异, 见下); 有条目不同则拒绝, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始; 错误里带 commit 范围 `(commit <old8> -> <new8>)` 便于定位上游版本
 - `.iCheck/exclude` 与建基线时记下的 `excludes` 不一致同样拒绝, 且发生在 fetch 之前不触网; 出路见 [排除清单](#排除清单)
 
 ```bash
@@ -297,6 +296,34 @@ ERROR: the previous check completed; re-running would re-hash every file, pass -
 ```
 
 `check` 的计算量集中在 SHA-256 上, 大型模型通常是最慢的一步; 它跑完之后 `verify` 只需要重算 BLAKE3
+
+#### 上游变更检测
+
+抓取清单后拿记录里的 `source.commit` 与上游 HEAD 比对, 回答"上游有没有动过", 包括逐文件比对看不见的无哈希文件 (HF 的 `README.md`, `chat_template.jinja` 等):
+
+- 未传 `--revision` 且 commit 变了: 打一行 WARN, 含 model id, `old8 -> new8`, tracked 的 changed / added / removed 计数与 uncovered changed 计数; 随后最多列 10 个文件名, 超出提示用 `--upstream-only` 看完整列表
+- 传了 `--revision`: 不打警告 (钉住是有意的), commit 照常记录
+- 只是提示: 不影响 `Result` 与退出码, 也不强制 `-f`, 被跟踪文件的哈希没变就没有重算的理由
+- tracked 指 `files[]` 里的文件, uncovered 指 `uncovered[]` 里的文件; 后者永不参与判定 (字段语义见 [official_hash](specs/official_hash.md))
+
+警告行示意 (字段按设计稿, 具体文案以合并后的实现为准):
+
+```bash
+WARN: upstream moved: deepseek-ai/DeepSeek-V4.1-Flash 1589ebaa -> 3e2f1b00, tracked 2 changed / 1 added / 0 removed, uncovered 1 changed
+```
+
+#### --upstream-only
+
+仅 `check` 接受, 只抓上游清单比对, 不读本地文件也不做哈希:
+
+```bash
+./icheck check <dir> --model <author>/<model> --upstream-only
+```
+
+- stdout 打报告: commit 范围, tracked 与 uncovered 的完整 changed / added / removed 列表, 末尾 `Status`; 版式与 `Status` 取值见 [output](specs/output.md)
+- 退出码: `UNCHANGED` 与 `BASELINE` 为 0, `CHANGED` 为 1, `ERROR` 为 3; 批量取最差
+- 没有旧记录时打印基线 (Commit 行只有新 commit), `Status: BASELINE`, 退出码 0
+- `-g` / `-v` 拒绝该参数; 适合调度巡检, 只看上游动没动, 不触碰大文件
 
 ### generate
 
@@ -487,7 +514,8 @@ Result: FAIL
 | `--debug`          | 全部       | 诊断信息: 请求耗时, 响应解析, 探测数字, 并发窗口决策, 逐文件判定; 隐含 `--info` |
 | `--info`           | 全部       | 批量/管道精简模式下恢复全量 `INFO` 行 (单命令本就全量, 无效果) |
 | `--source <name>`  | `check`    | 上游平台: `ms` / `modelscope`, `hf` / `huggingface`, 默认读记录, 首次默认 `ms` |
-| `--revision <rev>` | `check`    | 钉住上游 revision, 默认平台默认分支                          |
+| `--revision <rev>` | `check`    | 钉住上游 revision, 默认平台默认分支; 钉住时不打上游移动警告   |
+| `--upstream-only`  | `check`    | 只抓清单比对 commit 与文件指纹, 不做本地哈希; 退出码 0 无移动 / 1 有移动 / 3 错误, 报告见 [output](specs/output.md) |
 | `-f` / `--force`   | `check` / `generate` | check: 无视旧状态强制全量重验, 已跑完时越过提示退出, 中断时也不续跑; generate: 放开"官方校验必须全通过"与"锚点已存在"这两道前置 |
 
 环境变量
