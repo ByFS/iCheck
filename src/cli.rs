@@ -53,6 +53,8 @@ pub fn resolve_check(
     model_given: Option<&str>,
     source_given: Option<Platform>,
 ) -> Result<(String, Platform)> {
+    // 只校验 .iCheck 的形状 (符号链接/非目录一律拒绝), 不创建任何目录;
+    // 状态目录由第一次 save 建
     anchor::ensure_state_dirs(root)?;
     let state_path = anchor::official_path(root);
     let state: Option<OfficialHash> = jsonio::load(&state_path)?;

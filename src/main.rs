@@ -8,6 +8,7 @@ mod generate;
 mod hashing;
 mod jsonio;
 mod log;
+mod movement;
 mod official;
 mod path;
 mod pool;
@@ -99,6 +100,9 @@ fn dispatch(args: &[String]) -> Result<ExitCode> {
     match command {
         "check" => {
             let parsed = check_args(&args[1..])?;
+            if parsed.upstream_only {
+                return upstream_only_cmd(&parsed);
+            }
             let r = cli::classify_positionals(&parsed.positional)?;
             let model = model_argument(&parsed, &r)?;
             // 多模型 = 批量: 精简输出 + 分隔线 + 总表; 单模型保持现状
@@ -281,6 +285,59 @@ fn step_label(step: &str, code: ExitCode, verdict: report::Verdict) -> String {
     }
 }
 
+/// `--upstream-only`: 逐模型打印上游移动报告, 退出码 0 (无移动/基线) / 1 (有移动) / 3 (错误)
+fn upstream_only_cmd(parsed: &CheckArgs) -> Result<ExitCode> {
+    if parsed.force {
+        return Err(Error::Usage(
+            "-f does not apply to --upstream-only; it never hashes the local model".to_string(),
+        ));
+    }
+    let r = cli::classify_positionals(&parsed.positional)?;
+    let model = model_argument(parsed, &r)?;
+    let batch = r.roots.len() > 1;
+    let mut worst = 0u8;
+    for root in &r.roots {
+        let block = match cli::resolve_check(root, model.as_deref(), parsed.source) {
+            Ok((model_id, platform)) => match check::run_upstream_only(
+                root,
+                platform,
+                &model_id,
+                parsed.revision.as_deref(),
+            ) {
+                Ok(out) => {
+                    worst = worst.max(out.status.exit_code());
+                    movement::render_report(&movement::Report {
+                        path: batch.then_some(root.as_path()),
+                        model_id: &model_id,
+                        commit_old: out.commit_old.as_deref(),
+                        commit_new: out.commit_new.as_deref(),
+                        diff: out.diff.as_ref(),
+                        legacy_uncovered: out.legacy_uncovered,
+                        tracked_total: out.tracked_total,
+                        uncovered_total: out.uncovered_total,
+                        status: out.status,
+                    })
+                }
+                Err(e) => {
+                    crate::error!("{e}");
+                    worst = worst.max(3);
+                    movement::render_error(batch.then_some(root.as_path()), &model_id)
+                }
+            },
+            Err(e) => {
+                crate::error!("{e}");
+                worst = worst.max(3);
+                movement::render_error(
+                    batch.then_some(root.as_path()),
+                    &root.display().to_string(),
+                )
+            }
+        };
+        print!("{block}");
+    }
+    Ok(ExitCode::from(worst))
+}
+
 fn run_check_one(
     root: &std::path::Path,
     model_given: Option<&str>,
@@ -445,6 +502,19 @@ pub fn split_force(plan: &FlagPlan) -> bool {
 /// -f 同时传给 check 与 generate (verify 不收 -f, 现状不变)
 fn flag_pipeline(args: &[String]) -> Result<ExitCode> {
     let plan = parse_flags(args)?;
+
+    // --upstream-only 挂在 check 上: 与 -g/-v 组合直接拒绝,
+    // 单独出现时整行走只读的上游报告
+    if plan.rest.iter().any(|a| a == "--upstream-only") {
+        if plan.generate || plan.verify {
+            return Err(Error::Usage(
+                "--upstream-only only applies to check; it cannot be combined with -g or -v"
+                    .to_string(),
+            ));
+        }
+        let parsed = check_args(&plan.rest)?;
+        return upstream_only_cmd(&parsed);
+    }
 
     // 位置参数按要跑的步语义解析出根列表: check 在场时整行归 check 的形状
     // (目录们 + 可选老式 ID), 否则目录们
@@ -634,12 +704,13 @@ const OPTIONS: [&str; 9] = [
 /// 来源名, 打错时用来提示
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
 /// 只在某个命令下有意义的选项, 用错了就直接说清它属于谁
-const COMMAND_ONLY: [(&str, &str); 5] = [
+const COMMAND_ONLY: [(&str, &str); 6] = [
     ("-f", "check and generate"),
     ("--force", "check and generate"),
     ("--revision", "check"),
     ("--source", "check"),
     ("--model", "check"),
+    ("--upstream-only", "check"),
 ];
 const HELP_HINT: &str = "run `icheck --help` for usage";
 
@@ -768,6 +839,8 @@ struct CheckArgs {
     source: Option<Platform>,
     model: Option<String>,
     force: bool,
+    /// 只比对上游, 不哈希本地: 报告的移动信息, 不写记录
+    upstream_only: bool,
 }
 
 fn check_args(args: &[String]) -> Result<CheckArgs> {
@@ -777,6 +850,7 @@ fn check_args(args: &[String]) -> Result<CheckArgs> {
         source: None,
         model: None,
         force: false,
+        upstream_only: false,
     };
     let mut it = args.iter();
 
@@ -806,6 +880,7 @@ fn check_args(args: &[String]) -> Result<CheckArgs> {
                 parsed.model = Some(v.clone());
             }
             "-f" | "--force" => parsed.force = true,
+            "--upstream-only" => parsed.upstream_only = true,
             // 选项跟在位置参数后面时最容易打错, 不能默默当成路径收下
             other if other.starts_with('-') => return Err(unknown_option("check", other)),
             other => parsed.positional.push(other.to_string()),
@@ -850,6 +925,7 @@ fn print_help() {
     println!("  icheck -cgv [<dir>...] [--model <id>] [--source <name>] [--revision <rev>] [-f]");
     println!("  icheck --check --generate --verify [<dir>...] ...");
     println!("  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
+    println!("  icheck check --upstream-only [<dir>...] [--model <id>] [--source <name>] [--revision <rev>]");
     println!("  icheck generate [<dir>...] [-f|--force]");
     println!("  icheck verify [<dir>...]");
     println!();
@@ -884,6 +960,9 @@ fn print_help() {
     println!("  --model <id>    check: explicit <author>/<model>, overriding the record; the");
     println!("                  bare positional form still works but is deprecated");
     println!("  --revision <r>  check: pin an upstream revision (default: the platform default)");
+    println!("  --upstream-only check: report upstream commit and file movement without reading");
+    println!("                  the local model; exits 0 (unchanged/baseline), 1 (changed),");
+    println!("                  3 (error)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
     println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");
     println!();

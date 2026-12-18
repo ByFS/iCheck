@@ -149,10 +149,6 @@ impl OfficialHash {
 /// 记录里的基线与当前上游清单的差异: 只做数据, 不决定怎么呈现
 ///
 /// 各列表按 path 字节序, 方便直接打印; 未覆盖指纹只对带指纹的新记录计算
-///
-/// 本 issue 只落数据层, 由后续 issue 接入 check 的输出; 在接入前二进制里没有
-/// 调用方, 因此显式 allow 死代码, 而不是硬塞一个看不见用途的调用点
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct UpstreamDiff {
     pub commit_old: Option<String>,
@@ -171,9 +167,6 @@ pub struct UpstreamDiff {
 ///
 /// prev.uncovered 为 None 的旧记录跳过未覆盖 diff: 旧记录里没有这些指纹,
 /// 全报 added 会把每份旧记录都刷成"上游新增了一堆未覆盖文件"
-///
-/// 与 UpstreamDiff 同理, 接入 check 输出前没有调用方
-#[allow(dead_code)]
 pub fn diff_upstream(prev: &OfficialHash, cur: &Manifest) -> UpstreamDiff {
     let old_tracked: BTreeMap<&str, &str> = prev
         .files
