@@ -1,6 +1,6 @@
 ---
 created: 2026-12-09T18:40:00+08:00
-updated: 2026-12-18T16:18:23+08:00
+updated: 2026-12-18T16:52:58+08:00
 ---
 
 # NOTES
@@ -145,4 +145,4 @@ updated: 2026-12-18T16:18:23+08:00
 - 续跑: tracked sha256 全一致即可续跑, commit 移动本身不算差异; 拒绝时错误带 commit 范围
 - `--upstream-only` (check, 含 `-c` / `--check`): 只抓清单 diff, 不读本地文件; 退出码 0 无移动 / 1 有移动 / 3 错误, 批量取最差; 无旧记录打印基线退出 0; `-g` / `-v` 拒绝
 - 已定稿 (设计): 警告 = 摘要行 + 最多 10 个名字行 (changed -> added -> removed, tracked 先于 uncovered) + 溢出指针; `-c` / `--check` 接受 `--upstream-only`; "已完成"与 exclude 变更守卫不生效, 有记录时用记录 `excludes` 过滤当前清单 (与当前不同打一行提示), BASELINE 用当前清单; 批量每模型一块, 块前打 `Model: <path>`, 退出码取最差; `ERROR` 报告只打 `Upstream` 与 `Status: ERROR`; `source.revision` 仅 `--revision` 时原样写入, 默认分支不写; 新记录 `uncovered` 恒存在 (可为空数组)
-- 合并后仍需对实际输出核一遍 (文案与换行细节), 实现以 #34/#35 为准
+- 已核对实现 (3d5390f): `warn_lines` / `render_report` 与本文档逐字符一致 (含 `WARN:` 前缀与对齐空格); 补充记录未在初稿覆盖的形态: 旧记录 `Uncovered: not recorded`, BASELINE 的 `Tracked: N files` / `Uncovered: N files`, 旧记录 commit 行的 `(record has no commit)` 注记, ERROR 的 `Upstream` 是模型 ID 或路径

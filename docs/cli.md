@@ -326,6 +326,7 @@ WARN:   ... and 6 more (run --upstream-only for the full list)
 ```
 
 - stdout 打报告: commit 范围, tracked 与 uncovered 的完整 changed / added / removed 列表, 末尾 `Status`; 版式与 `Status` 取值见 [output](specs/output.md)
+- 旧记录没有 uncovered 指纹时, 报告的 `Uncovered` 段打 `not recorded` (不写 0); BASELINE 的 `Tracked` / `Uncovered` 行给清单量 (`N files`), 不是变更计数; 旧记录没有旧 commit 时 `Commit` 行带 `(record has no commit)` 注记
 - 退出码: `UNCHANGED` 与 `BASELINE` 为 0, `CHANGED` 为 1, `ERROR` 为 3; 批量取最差
 - 没有旧记录时打印基线 (Commit 行只有新 commit), `Status: BASELINE`, 退出码 0, 此时用当前 `.iCheck/exclude` 过滤
 - 守卫: "已完成"与 exclude 变更两道守卫都不生效; 有旧记录时用记录里的 `excludes` 过滤当前清单 (本地改配置不会冒充上游移动), 当前清单与记录不同时打一行提示
