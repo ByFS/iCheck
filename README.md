@@ -24,6 +24,46 @@ iCheck 是一个 AI 模型完整性校验工具, 利用官方哈希建立可信�
 - **建立可信基准**: 首次使用官方 SHA-256 验证模型, 验证通过后建立可信基准
 - **可信锚点实现快速校验**: 基于可信模型生成 `anchor_index` 和 `anchor_hash`, 后续通过可信锚点快速验证模型完整性
 
+## 安装
+
+从 [Releases](https://github.com/ByFS/iCheck/releases) 下载对应平台的二进制:
+
+- `icheck-linux-x86_64` (Linux x86_64)
+- `icheck-linux-arm64` (Linux ARM64)
+- `icheck-windows-x86_64.exe` (Windows x86_64)
+
+每个文件附带同名 `.sha256` 校验和, 下载后用 `sha256sum -c` 核对
+
+## 快速开始
+
+首次校验一个模型 (以 ModelScope 为例):
+
+```bash
+icheck check /path/to/model --source modelscope <author>/<model>
+icheck generate /path/to/model
+icheck verify /path/to/model
+```
+
+一条命令跑完三步 (check, generate, verify):
+
+```bash
+icheck -cgv /path/to/model
+```
+
+批量校验一层目录, 模型 ID 取路径最后两级:
+
+```bash
+icheck -c models/<author>/*
+```
+
+只看上游是否变化, 不读本地文件:
+
+```bash
+icheck check /path/to/model --upstream-only
+```
+
+退出码: 0 全部通过, 1 集合级差异 (含 WARNING), 2 内容哈希不符, 3 出错
+
 ## 文档
 
 [设计总纲](docs/DESIGN.md)
