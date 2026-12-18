@@ -27,6 +27,15 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # main 只接收发版与紧急修复: 其他分支想进 main 先回 develop 走 release/
+      - name: Branch policy
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          case "${{ github.head_ref }}" in
+            release/*|hotfix/*) echo "source branch allowed: ${{ github.head_ref }}" ;;
+            *) echo "::error::PRs to main must come from release/* or hotfix/*, got '${{ github.head_ref }}'"; exit 1 ;;
+          esac
+
       - name: Format
         run: cargo fmt --all --check
 
