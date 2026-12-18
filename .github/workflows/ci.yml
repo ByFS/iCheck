@@ -36,6 +36,20 @@ jobs:
             *) echo "::error::PRs to main must come from release/* or hotfix/*, got '${{ github.head_ref }}'"; exit 1 ;;
           esac
 
+      # develop 上的版本必须带预发布后缀; 回合并 (head 为 main 或 merge/*) 豁免,
+      # 发版后的 bump 必须紧跟回合并
+      - name: Version policy
+        if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+        run: |
+          case "${{ github.head_ref }}" in
+            main|merge/*) echo "back-merge: suffix check skipped"; exit 0 ;;
+          esac
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "$VERSION" in
+            *-*) echo "version ok: $VERSION" ;;
+            *) echo "::error::develop must carry a prerelease suffix, got $VERSION"; exit 1 ;;
+          esac
+
       - name: Format
         run: cargo fmt --all --check
 
