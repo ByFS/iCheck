@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::http;
-use super::{resolved_base, Entry, Manifest, Platform, Uncovered};
+use super::{Entry, Manifest, Platform, Uncovered, resolved_base};
 use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
@@ -42,7 +42,9 @@ pub fn fetch(model_id: &str, revision: Option<&str>) -> Result<Manifest> {
     }
     crate::debug!(
         "GET {url}?blobs=true{}",
-        revision.map(|r| format!(" (revision={r})")).unwrap_or_default()
+        revision
+            .map(|r| format!(" (revision={r})"))
+            .unwrap_or_default()
     );
 
     let (status, body) = http::get(&url, &query)?;

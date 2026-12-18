@@ -88,7 +88,7 @@ pub fn resolve_check(
                     return Err(Error::Usage(format!(
                         "check needs <author>/<model>: {} does not look like <author>/<model>; pass the full path or the model id explicitly",
                         root.display()
-                    )))
+                    )));
                 }
             }
         }
@@ -290,7 +290,10 @@ mod tests {
         let err = resolve_check(&root, None, Some(Platform::HuggingFace)).unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("cannot switch"), "{msg}");
-        assert!(msg.contains("ModelScope") && msg.contains("HuggingFace"), "{msg}");
+        assert!(
+            msg.contains("ModelScope") && msg.contains("HuggingFace"),
+            "{msg}"
+        );
     }
 
     /// 首次校验无记录: 模型 ID 从路径最后两级推导, 不再要求显式给出
@@ -338,7 +341,10 @@ mod tests {
         fs::create_dir_all(&d2).unwrap();
 
         // 多模型: 全是存在的目录
-        let args = vec![d1.to_str().unwrap().to_string(), d2.to_str().unwrap().to_string()];
+        let args = vec![
+            d1.to_str().unwrap().to_string(),
+            d2.to_str().unwrap().to_string(),
+        ];
         let r = classify_positionals(&args).unwrap();
         assert_eq!(r.roots, vec![d1.clone(), d2.clone()]);
         assert!(r.model_id.is_none());
@@ -424,7 +430,10 @@ mod tests {
         let b = scratch("dedupe-a"); // 同一路径的另一种写法
         let rel = a.file_name().unwrap().to_str().unwrap().to_string();
         let parent = a.parent().unwrap();
-        let args = vec![a.to_str().unwrap().to_string(), format!("{}/{}", parent.display(), rel)];
+        let args = vec![
+            a.to_str().unwrap().to_string(),
+            format!("{}/{}", parent.display(), rel),
+        ];
         let r = classify_positionals(&args).unwrap();
         assert_eq!(r.roots.len(), 1, "{:?}", r.roots);
         let _ = b;
@@ -434,7 +443,11 @@ mod tests {
     #[test]
     fn model_option_and_legacy_positional_are_distinguishable() {
         let dir = scratch("model-opt");
-        let args = vec!["--model".to_string(), "a/b".to_string(), dir.display().to_string()];
+        let args = vec![
+            "--model".to_string(),
+            "a/b".to_string(),
+            dir.display().to_string(),
+        ];
         let parsed = crate::check_args(&args).unwrap();
         assert_eq!(parsed.model.as_deref(), Some("a/b"));
         let r = classify_positionals(&parsed.positional).unwrap();

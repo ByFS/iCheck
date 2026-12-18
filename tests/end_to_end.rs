@@ -131,7 +131,10 @@ fn generate_refuses_a_symlinked_state_directory() {
         stderr(&g)
     );
     let err = stderr(&g);
-    assert!(err.contains(".iCheck"), "error must name the link path:\n{err}");
+    assert!(
+        err.contains(".iCheck"),
+        "error must name the link path:\n{err}"
+    );
     assert!(
         err.contains("symlinked state directories are refused"),
         "error must say symlinked state directories are refused:\n{err}"
@@ -170,7 +173,10 @@ fn verify_refuses_a_symlinked_state_directory() {
         stderr(&v)
     );
     let err = stderr(&v);
-    assert!(err.contains(".iCheck"), "error must name the link path:\n{err}");
+    assert!(
+        err.contains(".iCheck"),
+        "error must name the link path:\n{err}"
+    );
     assert!(
         err.contains("symlinked state directories are refused"),
         "error must say symlinked state directories are refused:\n{err}"
@@ -190,7 +196,10 @@ fn generate_then_verify_passes() {
     assert_eq!(code(&v), 0, "{}", stderr(&v));
     let out = stdout(&v);
     for name in NAMES {
-        assert!(has_row(&out, "[PASS]", name), "missing a PASS row for {name}:\n{out}");
+        assert!(
+            has_row(&out, "[PASS]", name),
+            "missing a PASS row for {name}:\n{out}"
+        );
     }
     assert_eq!(summary(&out, "Result").as_deref(), Some("PASS"));
 }
@@ -209,7 +218,10 @@ fn verify_reports_a_one_byte_change_as_a_hash_mismatch() {
     let out = stdout(&v);
     assert_eq!(code(&v), 2, "{out}");
     assert!(has_row(&out, "[FAIL]", "a.bin"), "{out}");
-    assert!(out.contains("Expected:") && out.contains("Actual:"), "{out}");
+    assert!(
+        out.contains("Expected:") && out.contains("Actual:"),
+        "{out}"
+    );
     assert_eq!(summary(&out, "Result").as_deref(), Some("FAIL"));
 }
 
@@ -427,7 +439,11 @@ fn force_anchors_anyway_and_says_so() {
 
     let g = run(&["generate", root_of(&root), "-f"]);
     assert_eq!(code(&g), 0, "{}", stderr(&g));
-    assert!(stderr(&g).contains("-f, skipping the official check"), "{}", stderr(&g));
+    assert!(
+        stderr(&g).contains("-f, skipping the official check"),
+        "{}",
+        stderr(&g)
+    );
     assert!(anchor_exists(&root));
 }
 
@@ -456,7 +472,11 @@ fn an_option_from_another_command_says_which_one() {
 fn a_typo_suggests_the_closest_command() {
     let o = run(&["veraty", "/tmp"]);
     assert_eq!(code(&o), 3);
-    assert!(stderr(&o).contains("did you mean `verify`?"), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("did you mean `verify`?"),
+        "{}",
+        stderr(&o)
+    );
 }
 
 #[test]
@@ -561,7 +581,10 @@ fn combined_flags_stop_at_the_first_failing_step() {
     assert!(stderr(&o).contains("Refusing to anchor"), "{}", stderr(&o));
     // 没跑到 verify: 锚点没建立, 输出里也没有 verify 的摘要
     assert!(!anchor_exists(&root), "generate should have refused");
-    assert!(summary(&out, "Anchor").is_none(), "verify must not run:\n{out}");
+    assert!(
+        summary(&out, "Anchor").is_none(),
+        "verify must not run:\n{out}"
+    );
 }
 
 /// 组合里 -f 只到 generate: -gv -f 不抱怨, 一路跑完
@@ -596,11 +619,7 @@ fn lone_f_without_any_step_is_a_usage_error() {
     let root = model("chain-lone-f", None);
     let o = run(&["-f", root_of(&root)]);
     assert_eq!(code(&o), 3, "{}", stderr(&o));
-    assert!(
-        stderr(&o).contains("no steps given"),
-        "{}",
-        stderr(&o)
-    );
+    assert!(stderr(&o).contains("no steps given"), "{}", stderr(&o));
 }
 
 /// -v 已给了 verify, 版本只剩 -V 与 --version
@@ -609,7 +628,12 @@ fn version_is_uppercase_v_or_long_flag() {
     for args in [vec!["-V"], vec!["--version"]] {
         let o = run(&args);
         assert_eq!(code(&o), 0, "{:?}", args);
-        assert!(stdout(&o).starts_with("icheck "), "{:?} -> {}", args, stdout(&o));
+        assert!(
+            stdout(&o).starts_with("icheck "),
+            "{:?} -> {}",
+            args,
+            stdout(&o)
+        );
     }
 }
 
@@ -619,7 +643,12 @@ fn help_and_version_work_anywhere() {
     for args in [vec!["--help"], vec!["verify", "/nonexistent", "--help"]] {
         let o = run(&args);
         assert_eq!(code(&o), 0, "{:?}", args);
-        assert!(stdout(&o).contains("Usage:"), "{:?} -> {}", args, stdout(&o));
+        assert!(
+            stdout(&o).contains("Usage:"),
+            "{:?} -> {}",
+            args,
+            stdout(&o)
+        );
     }
 
     let o = run(&["--version"]);
@@ -683,7 +712,9 @@ fn multiple_directories_run_the_pipeline_each() {
     assert_eq!(code(&o), 0, "{err}");
     // 批量模式: 完成行与总表行各 2 (序号前缀同格式), PASS 行省略, 摘要仍在
     assert_eq!(
-        err.lines().filter(|l| l.starts_with("[ 1] ") || l.starts_with("[ 2] ")).count(),
+        err.lines()
+            .filter(|l| l.starts_with("[ 1] ") || l.starts_with("[ 2] "))
+            .count(),
         4,
         "{err}"
     );
@@ -749,7 +780,9 @@ fn a_hard_error_in_one_pipeline_does_not_stop_the_others() {
     assert_eq!(code(&o), 3, "{out}");
     // 好模型跑完 generate 与 verify, 两个结果段都在
     assert_eq!(
-        out.lines().filter(|l| l.trim_start().starts_with("Result:")).count(),
+        out.lines()
+            .filter(|l| l.trim_start().starts_with("Result:"))
+            .count(),
         2,
         "{out}"
     );
@@ -782,7 +815,6 @@ fn check_hard_errors_are_isolated_per_model() {
         "{err}"
     );
 }
-
 
 /// 内置默认忽略: 下载工具与系统垃圾文件不报 ADDED, verify 照常 PASS
 #[test]
@@ -828,11 +860,7 @@ fn a_changed_exclude_list_refuses_to_resume() {
     std::fs::write(root.join("config.json"), b"{}").unwrap();
     // 记录里写旧清单, 磁盘上写另一个: 口径变了
     let state = r#"{"tool":"icheck test","fetched_at":"2026-01-01T00:00:00+08:00","source":{"platform":"modelscope","model_id":"demo/tiny","url":"u"},"files":[],"excludes":["old"]}"#;
-    std::fs::write(
-        root.join(".iCheck/official/official_hash.json"),
-        state,
-    )
-    .unwrap();
+    std::fs::write(root.join(".iCheck/official/official_hash.json"), state).unwrap();
     std::fs::write(root.join(".iCheck/exclude"), b"new-list\n").unwrap();
 
     let o = run(&["check", root_of(&root)]);
@@ -850,11 +878,7 @@ fn force_bypasses_the_exclude_list_refusal() {
     std::fs::create_dir_all(root.join(".iCheck/official")).unwrap();
     std::fs::write(root.join("config.json"), b"{}").unwrap();
     let state = r#"{"tool":"icheck test","fetched_at":"2026-01-01T00:00:00+08:00","source":{"platform":"modelscope","model_id":"demo/tiny","url":"u"},"files":[],"excludes":["old"]}"#;
-    std::fs::write(
-        root.join(".iCheck/official/official_hash.json"),
-        state,
-    )
-    .unwrap();
+    std::fs::write(root.join(".iCheck/official/official_hash.json"), state).unwrap();
     std::fs::write(root.join(".iCheck/exclude"), b"new-list\n").unwrap();
 
     let o = run(&["check", root_of(&root), "-f"]);
@@ -900,7 +924,9 @@ fn batch_mode_keeps_only_the_failing_rows() {
     assert!(has_row(&out, "[FAIL]", "a.bin"), "{out}");
     // 完成行与总表行同前缀: 2 完成行 + 2 总表行
     assert_eq!(
-        err.lines().filter(|l| l.starts_with("[ 1] ") || l.starts_with("[ 2] ")).count(),
+        err.lines()
+            .filter(|l| l.starts_with("[ 1] ") || l.starts_with("[ 2] "))
+            .count(),
         4,
         "{err}"
     );
@@ -1086,7 +1112,13 @@ fn check_lists_uncovered_files_without_failing() {
     let (port, server) = serve_manifest(&manifest);
 
     let out = Command::new(BIN)
-        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .args([
+            "check",
+            root.to_str().unwrap(),
+            "demo/tiny",
+            "--source",
+            "hf",
+        ])
         .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
         .output()
         .expect("failed to run icheck");
@@ -1098,7 +1130,11 @@ fn check_lists_uncovered_files_without_failing() {
     assert!(has_row(&report, "[UNCOVERED]", "config.json"), "{report}");
     assert_eq!(summary(&report, "Files").as_deref(), Some("2"), "{report}");
     assert_eq!(summary(&report, "Passed").as_deref(), Some("1"), "{report}");
-    assert_eq!(summary(&report, "Uncovered").as_deref(), Some("1"), "{report}");
+    assert_eq!(
+        summary(&report, "Uncovered").as_deref(),
+        Some("1"),
+        "{report}"
+    );
     assert_eq!(summary(&report, "Failed").as_deref(), Some("0"), "{report}");
     // 状态行给出覆盖范围: 通过/参与判定 以及未覆盖数
     assert!(
@@ -1123,7 +1159,13 @@ fn check_status_line_reports_warning_for_missing_only() {
     );
     let (port, server) = serve_manifest(&manifest);
     let out = Command::new(BIN)
-        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .args([
+            "check",
+            root.to_str().unwrap(),
+            "demo/tiny",
+            "--source",
+            "hf",
+        ])
         .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
         .output()
         .expect("failed to run icheck");
@@ -1132,7 +1174,11 @@ fn check_status_line_reports_warning_for_missing_only() {
     let report = stdout(&out);
     let err = stderr(&out);
     assert_eq!(code(&out), 1, "{report}{err}");
-    assert_eq!(summary(&report, "Result").as_deref(), Some("WARNING"), "{report}");
+    assert_eq!(
+        summary(&report, "Result").as_deref(),
+        Some("WARNING"),
+        "{report}"
+    );
     assert!(
         err.contains("check WARNING missing 1, "),
         "status line must follow the verdict, not the exit code:\n{err}"
@@ -1229,7 +1275,11 @@ fn legacy_positional_model_id_warns_and_model_option_does_not() {
         .expect("failed to run icheck");
     server.join().unwrap();
     assert_eq!(code(&modern), 0, "{}{}", stdout(&modern), stderr(&modern));
-    assert!(!stderr(&modern).contains("deprecated"), "{}", stderr(&modern));
+    assert!(
+        !stderr(&modern).contains("deprecated"),
+        "{}",
+        stderr(&modern)
+    );
 }
 
 /// --model 只配单个目录; 与老式位置 ID 同时给是用法错误
@@ -1245,7 +1295,11 @@ fn model_option_rejects_multiple_roots_and_double_giving() {
         "demo/tiny",
     ]);
     assert_eq!(code(&out), 3, "{}", stderr(&out));
-    assert!(stderr(&out).contains("single directory"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("single directory"),
+        "{}",
+        stderr(&out)
+    );
 
     let out = run(&[
         "check",
@@ -1275,7 +1329,13 @@ fn check_records_the_upstream_commit() {
     let (port, server) = serve_manifest(&manifest);
 
     let out = Command::new(BIN)
-        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .args([
+            "check",
+            root.to_str().unwrap(),
+            "demo/tiny",
+            "--source",
+            "hf",
+        ])
         .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
         .output()
         .expect("failed to run icheck");
@@ -1335,7 +1395,10 @@ fn a_moved_commit_warns_but_still_resumes() {
     );
     // 续跑保留旧状态并接上当前 commit
     let state = std::fs::read_to_string(root.join(".iCheck/official/official_hash.json")).unwrap();
-    assert!(state.contains(&format!(r#""commit": "{}""#, "b".repeat(40))), "{state}");
+    assert!(
+        state.contains(&format!(r#""commit": "{}""#, "b".repeat(40))),
+        "{state}"
+    );
     assert!(state.contains(r#""check": "pass""#), "{state}");
 }
 
@@ -1377,11 +1440,7 @@ fn a_changed_file_reports_the_commit_range() {
     let err = stderr(&out);
     assert_eq!(code(&out), 3, "{err}");
     assert!(
-        err.contains(&format!(
-            "(commit {} -> {})",
-            "a".repeat(8),
-            "b".repeat(8)
-        )),
+        err.contains(&format!("(commit {} -> {})", "a".repeat(8), "b".repeat(8))),
         "{err}"
     );
 }
@@ -1403,7 +1462,9 @@ fn write_record(
         })
         .collect();
     let excludes: Vec<String> = excludes.iter().map(|e| format!(r#""{e}""#)).collect();
-    let commit = commit.map(|c| format!(r#","commit":"{c}""#)).unwrap_or_default();
+    let commit = commit
+        .map(|c| format!(r#","commit":"{c}""#))
+        .unwrap_or_default();
     let uncovered = match uncovered {
         Some(u) => format!(
             r#","uncovered":[{}]"#,
@@ -1550,7 +1611,10 @@ fn revision_suppresses_the_movement_warning() {
     assert_eq!(code(&out), 0, "{err}");
     assert!(!err.contains("upstream moved"), "{err}");
     let state = std::fs::read_to_string(root.join(".iCheck/official/official_hash.json")).unwrap();
-    assert!(state.contains(&format!(r#""commit": "{}""#, "b".repeat(40))), "{state}");
+    assert!(
+        state.contains(&format!(r#""commit": "{}""#, "b".repeat(40))),
+        "{state}"
+    );
     assert!(state.contains(r#""revision": "main""#), "{state}");
 }
 
@@ -1585,15 +1649,24 @@ fn upstream_only_reports_changed_without_hashing() {
     );
     assert!(report.is_ascii(), "{report}");
     assert!(report.contains("Upstream: demo/tiny"), "{report}");
-    assert!(report.contains("Commit:   aaaaaaaa -> bbbbbbbb"), "{report}");
-    assert!(report.contains("Tracked:  0 changed, 0 added, 0 removed"), "{report}");
+    assert!(
+        report.contains("Commit:   aaaaaaaa -> bbbbbbbb"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Tracked:  0 changed, 0 added, 0 removed"),
+        "{report}"
+    );
     assert!(
         report.contains("Uncovered: 1 changed, 0 added, 0 removed"),
         "{report}"
     );
     assert!(report.contains("  changed README.md"), "{report}");
     assert!(report.contains("Status:   CHANGED"), "{report}");
-    assert!(!report.contains("Model:"), "single root has no Model line:\n{report}");
+    assert!(
+        !report.contains("Model:"),
+        "single root has no Model line:\n{report}"
+    );
     assert!(!report.contains("Checking model"), "{report}");
     assert!(!err.contains("workers"), "{err}");
 }
@@ -1722,7 +1795,10 @@ fn upstream_only_uses_the_recorded_exclude_list() {
         "{err}"
     );
     assert!(!report.contains("junk.bin"), "{report}");
-    assert!(report.contains("Tracked:  0 changed, 0 added, 0 removed"), "{report}");
+    assert!(
+        report.contains("Tracked:  0 changed, 0 added, 0 removed"),
+        "{report}"
+    );
 }
 
 /// 旧记录没有 commit: 报告注明, 状态仍按 tracked 差异定
@@ -1745,7 +1821,10 @@ fn upstream_only_handles_records_without_commit() {
     let out = check_with_manifest(&root, &["--upstream-only"], &manifest);
     let report = stdout(&out);
     assert_eq!(code(&out), 0, "{report}{}", stderr(&out));
-    assert!(report.contains("bbbbbbbb (record has no commit)"), "{report}");
+    assert!(
+        report.contains("bbbbbbbb (record has no commit)"),
+        "{report}"
+    );
     assert!(report.contains("Uncovered: not recorded"), "{report}");
     assert!(report.contains("Status:   UNCHANGED"), "{report}");
 }
@@ -1754,7 +1833,10 @@ fn upstream_only_handles_records_without_commit() {
 #[test]
 fn upstream_only_rejects_combined_steps_and_force() {
     let root = scratch("upstream-only-reject");
-    for flags in [&["-g", "--upstream-only"][..], &["-v", "--upstream-only"][..]] {
+    for flags in [
+        &["-g", "--upstream-only"][..],
+        &["-v", "--upstream-only"][..],
+    ] {
         let mut args = flags.to_vec();
         args.push(root.to_str().unwrap());
         let out = run(&args);
@@ -1765,12 +1847,7 @@ fn upstream_only_rejects_combined_steps_and_force() {
             stderr(&out)
         );
     }
-    let out = run(&[
-        "check",
-        root.to_str().unwrap(),
-        "--upstream-only",
-        "-f",
-    ]);
+    let out = run(&["check", root.to_str().unwrap(), "--upstream-only", "-f"]);
     assert_eq!(code(&out), 3, "{}", stderr(&out));
     assert!(
         stderr(&out).contains("does not apply to --upstream-only"),
@@ -1797,7 +1874,13 @@ fn upstream_only_fetch_error_is_exit_3() {
         .unwrap()
         .port();
     let out = Command::new(BIN)
-        .args(["check", root.to_str().unwrap(), "--source", "hf", "--upstream-only"])
+        .args([
+            "check",
+            root.to_str().unwrap(),
+            "--source",
+            "hf",
+            "--upstream-only",
+        ])
         .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
         .output()
         .expect("failed to run icheck");

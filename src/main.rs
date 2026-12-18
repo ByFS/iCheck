@@ -44,8 +44,14 @@ fn main() -> ExitCode {
         crate::debug!("argv: icheck {}", args.join(" "));
         crate::debug!(
             "build: {}, cores: {}, ICHECK_WORKERS: {}",
-            if cfg!(debug_assertions) { "debug (unoptimized)" } else { "release" },
-            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+            if cfg!(debug_assertions) {
+                "debug (unoptimized)"
+            } else {
+                "release"
+            },
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(0),
             std::env::var("ICHECK_WORKERS").unwrap_or_else(|_| "unset".to_string())
         );
     }
@@ -327,10 +333,7 @@ fn upstream_only_cmd(parsed: &CheckArgs) -> Result<ExitCode> {
             Err(e) => {
                 crate::error!("{e}");
                 worst = worst.max(3);
-                movement::render_error(
-                    batch.then_some(root.as_path()),
-                    &root.display().to_string(),
-                )
+                movement::render_error(batch.then_some(root.as_path()), &root.display().to_string())
             }
         };
         print!("{block}");
@@ -360,15 +363,20 @@ fn run_check_one(
     // 单命令末尾状态行 (批量模式的行由 BatchRun 打)
     status_line(
         "check",
-        &status_detail(verdict, code, &numbers, outcome.missing, 0, outcome.uncovered, outcome.elapsed),
+        &status_detail(
+            verdict,
+            code,
+            &numbers,
+            outcome.missing,
+            0,
+            outcome.uncovered,
+            outcome.elapsed,
+        ),
     );
     Ok((code, verdict))
 }
 
-fn run_generate_one(
-    root: &std::path::Path,
-    force: bool,
-) -> Result<(ExitCode, report::Verdict)> {
+fn run_generate_one(root: &std::path::Path, force: bool) -> Result<(ExitCode, report::Verdict)> {
     crate::info!("Root: {}", root.display());
     warn_unoptimized();
     let outcome = generate::run(root, force)?;
@@ -457,11 +465,7 @@ fn status_line(step: &str, detail: &str) {
 /// 多模型取最差 (0 < 1 < 2 < 3), 传数值比较
 fn worst_of(a: ExitCode, b: ExitCode) -> ExitCode {
     let (av, bv) = (rank_of(a), rank_of(b));
-    if bv > av {
-        b
-    } else {
-        a
-    }
+    if bv > av { b } else { a }
 }
 
 /// 退出码的排序值: 按错误严重程度排, 同码同值
@@ -699,7 +703,15 @@ fn warn_unoptimized() {
 /// 提示用的词表
 const COMMANDS: [&str; 4] = ["check", "generate", "verify", "help"];
 const OPTIONS: [&str; 9] = [
-    "-h", "--help", "-V", "--version", "--debug", "-f", "--force", "--revision", "--source",
+    "-h",
+    "--help",
+    "-V",
+    "--version",
+    "--debug",
+    "-f",
+    "--force",
+    "--revision",
+    "--source",
 ];
 /// 来源名, 打错时用来提示
 const SOURCES: [&str; 4] = ["ms", "modelscope", "hf", "huggingface"];
@@ -924,16 +936,26 @@ fn print_help() {
     println!("Usage:");
     println!("  icheck -cgv [<dir>...] [--model <id>] [--source <name>] [--revision <rev>] [-f]");
     println!("  icheck --check --generate --verify [<dir>...] ...");
-    println!("  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]");
-    println!("  icheck check --upstream-only [<dir>...] [--model <id>] [--source <name>] [--revision <rev>]");
+    println!(
+        "  icheck check [<dir>...] [--model <author>/<model>] [--source <name>] [--revision <rev>] [-f|--force]"
+    );
+    println!(
+        "  icheck check --upstream-only [<dir>...] [--model <id>] [--source <name>] [--revision <rev>]"
+    );
     println!("  icheck generate [<dir>...] [-f|--force]");
     println!("  icheck verify [<dir>...]");
     println!();
     println!("Defaults:");
-    println!("  <dir>             one or more model directories; without any the current directory");
-    println!("                    is used, or the nearest parent holding .iCheck. the model id for");
+    println!(
+        "  <dir>             one or more model directories; without any the current directory"
+    );
+    println!(
+        "                    is used, or the nearest parent holding .iCheck. the model id for"
+    );
     println!("                    check comes from the record, else from the last two path parts");
-    println!("  --model <id>      an explicit <author>/<model> (single directory only), overriding the record");
+    println!(
+        "  --model <id>      an explicit <author>/<model> (single directory only), overriding the record"
+    );
     println!("  --source          the platform recorded there, else ms");
     println!();
     println!("Steps (run in this order no matter how you write them):");
@@ -955,7 +977,9 @@ fn print_help() {
     println!("  -h, --help      show this help");
     println!("  -V, --version   show the version");
     println!("  --debug         print detailed diagnostics (timings, windows, per-file verdicts)");
-    println!("  --info          show all INFO lines (batch and pipeline modes trim them by default)");
+    println!(
+        "  --info          show all INFO lines (batch and pipeline modes trim them by default)"
+    );
     println!("  --source <name> check: platform to fetch the official hashes from (ms, hf)");
     println!("  --model <id>    check: explicit <author>/<model>, overriding the record; the");
     println!("                  bare positional form still works but is deprecated");
@@ -964,7 +988,9 @@ fn print_help() {
     println!("                  the local model; exits 0 (unchanged/baseline), 1 (changed),");
     println!("                  3 (error)");
     println!("  -f, --force     check: re-verify even if the previous check completed");
-    println!("                  generate: re-anchor even if an anchor exists or the official check has not fully passed");
+    println!(
+        "                  generate: re-anchor even if an anchor exists or the official check has not fully passed"
+    );
     println!();
     println!("Combined steps stop at the first non-zero exit code; in a -cgv run");
     println!("-f goes to both check and generate, and <path> is shared by all steps.");

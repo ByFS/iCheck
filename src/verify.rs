@@ -38,7 +38,10 @@ pub fn run(root: &Path) -> Result<Outcome> {
     anchor::ensure_state_dirs(root)?;
     let index_path = anchor::index_path(root);
     let index: AnchorIndex = jsonio::load(&index_path)?.ok_or_else(|| {
-        Error::Data(format!("{} not found, run generate first", index_path.display()))
+        Error::Data(format!(
+            "{} not found, run generate first",
+            index_path.display()
+        ))
     })?;
     let hash_path = root.join(&index.anchor_hash);
     let anchor_hash: AnchorHash = jsonio::load(&hash_path)?
@@ -106,10 +109,7 @@ pub fn run(root: &Path) -> Result<Outcome> {
             }
             Ok(_) => {
                 let job = jobs.len();
-                jobs.push(Job {
-                    path,
-                    size: f.size,
-                });
+                jobs.push(Job { path, size: f.size });
                 slots.push(Slot::Hash(job));
             }
         }
@@ -128,9 +128,7 @@ pub fn run(root: &Path) -> Result<Outcome> {
     let actual = walk::walk(root, &index.excluded)?;
     let mut added_rows: Vec<Row> = Vec::new();
     for entry in &actual {
-        if !expected.contains(entry.name.as_str())
-            && !exclude::is_excluded(&entry.name, &ignores)
-        {
+        if !expected.contains(entry.name.as_str()) && !exclude::is_excluded(&entry.name, &ignores) {
             added_rows.push(Row::with_detail(
                 report::ADDED,
                 &entry.name,
@@ -139,10 +137,7 @@ pub fn run(root: &Path) -> Result<Outcome> {
         }
     }
 
-    let broken = slots
-        .iter()
-        .filter(|s| matches!(s, Slot::Broken))
-        .count();
+    let broken = slots.iter().filter(|s| matches!(s, Slot::Broken)).count();
     let added = added_rows.len();
     let problems = broken + added;
 
@@ -218,10 +213,8 @@ pub fn run(root: &Path) -> Result<Outcome> {
     let non_pass = broken + hash_failed + added;
     let failed = broken + hash_failed - missing;
 
-    let mut pairs: Vec<(&str, String)> = vec![
-        ("Files", total.to_string()),
-        ("Passed", passed.to_string()),
-    ];
+    let mut pairs: Vec<(&str, String)> =
+        vec![("Files", total.to_string()), ("Passed", passed.to_string())];
     // 缺失单独一行: 它说明集合不完整, 而不是内容损坏
     if missing > 0 {
         pairs.push(("Missing", missing.to_string()));

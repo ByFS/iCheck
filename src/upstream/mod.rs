@@ -140,7 +140,12 @@ mod tests {
     /// 端点覆盖: 非 http(s) 与空主机一律拒绝, 报 Usage 并带上变量名
     #[test]
     fn endpoint_rejects_invalid_values() {
-        for bad in ["ftp://mirror", "mirror.example.com", "https://", "https:///path"] {
+        for bad in [
+            "ftp://mirror",
+            "mirror.example.com",
+            "https://",
+            "https:///path",
+        ] {
             let err = normalize_endpoint(Some(bad), "HF_ENDPOINT", "x").unwrap_err();
             assert!(matches!(err, Error::Usage(_)), "{bad}");
         }

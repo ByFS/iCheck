@@ -36,13 +36,13 @@ pub fn ensure_state_dirs(root: &Path) -> Result<()> {
                     "{} is a symlink; symlinked state directories are refused \
                      (bind mount the directory instead)",
                     path.display()
-                )))
+                )));
             }
             Ok(meta) if !meta.is_dir() => {
                 return Err(Error::Data(format!(
                     "{} exists but is not a directory; the state directory must be a real directory",
                     path.display()
-                )))
+                )));
             }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -130,7 +130,10 @@ mod tests {
 
             let err = ensure_state_dirs(&root).unwrap_err();
             let msg = format!("{err}");
-            assert!(msg.contains(&link.display().to_string()), "missing path:\n{msg}");
+            assert!(
+                msg.contains(&link.display().to_string()),
+                "missing path:\n{msg}"
+            );
             assert!(
                 msg.contains("symlinked state directories are refused"),
                 "missing refusal:\n{msg}"
