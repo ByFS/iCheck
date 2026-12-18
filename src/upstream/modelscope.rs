@@ -122,6 +122,8 @@ fn parse(body: &str) -> Result<Manifest> {
     }
     Ok(Manifest {
         entries,
+        // ModelScope 不暴露仓库级 commit; 逐文件的 revision 已进 entries
+        commit: None,
         uncovered_names,
     })
 }

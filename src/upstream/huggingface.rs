@@ -6,6 +6,9 @@ use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
 struct Repo {
+    /// 仓库 HEAD 的 commit SHA; 记进记录, 上游移动时能给出新旧对照
+    #[serde(default)]
+    sha: Option<String>,
     #[serde(default)]
     siblings: Vec<Sibling>,
 }
@@ -109,7 +112,12 @@ fn parse(body: &str) -> Result<Manifest> {
     if entries.is_empty() {
         return Err(Error::Upstream("manifest is empty".to_string()));
     }
+    let commit = repo
+        .sha
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
     Ok(Manifest {
+        commit,
         entries,
         uncovered_names,
     })
@@ -139,6 +147,26 @@ mod tests {
         s.push_str(&items.join(","));
         s.push_str("]}");
         s
+    }
+
+    /// 仓库级 commit 记进 Manifest: 上游移动时能给出新旧对照
+    #[test]
+    fn records_the_repo_commit() {
+        let raw = r#"{"sha":"1589EBAAD349C28FA53EE02584FF0B48C1728522","siblings":[
+            {"rfilename":"a.bin","size":1,"lfs":{"sha256":"aa","size":1}}
+        ]}"#;
+        let m = parse(raw).unwrap();
+        assert_eq!(
+            m.commit.as_deref(),
+            Some("1589ebaad349c28fa53ee02584ff0b48c1728522")
+        );
+    }
+
+    /// 没给 sha 时不编造一个
+    #[test]
+    fn leaves_commit_absent_without_a_sha() {
+        let raw = body(&[sibling("a.bin", Some(1), Some("aa"))]);
+        assert_eq!(parse(&raw).unwrap().commit, None);
     }
 
     #[test]

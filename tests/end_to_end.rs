@@ -1251,3 +1251,131 @@ fn model_option_rejects_multiple_roots_and_double_giving() {
     assert_eq!(code(&out), 3, "{}", stderr(&out));
     assert!(stderr(&out).contains("not both"), "{}", stderr(&out));
 }
+
+/// 抓取时把上游 commit 记进记录; HF 的 sha 统一小写
+#[test]
+fn check_records_the_upstream_commit() {
+    let root = scratch("commit-record");
+    let payload = b"model-payload\n";
+    put(&root, "weights.bin", payload);
+    let sha = sha256_hex(payload);
+    let manifest = format!(
+        r#"{{"sha":"1589EBAAD349C28FA53EE02584FF0B48C1728522","siblings":[
+            {{"rfilename":"weights.bin","size":{},"lfs":{{"sha256":"{sha}","size":{}}}}}
+        ]}}"#,
+        payload.len(),
+        payload.len()
+    );
+    let (port, server) = serve_manifest(&manifest);
+
+    let out = Command::new(BIN)
+        .args(["check", root.to_str().unwrap(), "demo/tiny", "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+
+    let state = std::fs::read_to_string(root.join(".iCheck/official/official_hash.json")).unwrap();
+    assert!(
+        state.contains(r#""commit": "1589ebaad349c28fa53ee02584ff0b48c1728522""#),
+        "{state}"
+    );
+}
+
+/// 记录里的 commit 与上游不同, 但被跟踪文件逐字节一致: 只警告, 继续续跑
+#[test]
+fn a_moved_commit_warns_but_still_resumes() {
+    let root = scratch("commit-moved");
+    let payload = b"model-payload\n";
+    put(&root, "weights.bin", payload);
+    let sha = sha256_hex(payload);
+    let record = format!(
+        r#"{{"tool":"icheck test","fetched_at":"2026-01-01T00:00:00+08:00","source":{{"platform":"huggingface","model_id":"demo/tiny","url":"u","commit":"{}"}},"files":[{{"name":"weights.bin","size":{},"revision":"","sha256":"{sha}","check":"pending"}}]}}"#,
+        "a".repeat(40),
+        payload.len()
+    );
+    put(
+        &root,
+        ".iCheck/official/official_hash.json",
+        record.as_bytes(),
+    );
+    let manifest = format!(
+        r#"{{"sha":"{}","siblings":[
+            {{"rfilename":"weights.bin","size":{},"lfs":{{"sha256":"{sha}","size":{}}}}}
+        ]}}"#,
+        "b".repeat(40),
+        payload.len(),
+        payload.len()
+    );
+    let (port, server) = serve_manifest(&manifest);
+
+    let out = Command::new(BIN)
+        .args(["check", root.to_str().unwrap(), "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let err = stderr(&out);
+    assert_eq!(code(&out), 0, "{err}");
+    assert!(
+        err.contains(&format!(
+            "upstream moved: commit {} -> {}",
+            "a".repeat(8),
+            "b".repeat(8)
+        )),
+        "{err}"
+    );
+    // 续跑保留旧状态并接上当前 commit
+    let state = std::fs::read_to_string(root.join(".iCheck/official/official_hash.json")).unwrap();
+    assert!(state.contains(&format!(r#""commit": "{}""#, "b".repeat(40))), "{state}");
+    assert!(state.contains(r#""check": "pass""#), "{state}");
+}
+
+/// 被跟踪文件变了: 拒绝续跑, 错误里带上新旧 commit 供定位
+#[test]
+fn a_changed_file_reports_the_commit_range() {
+    let root = scratch("commit-changed-file");
+    let payload = b"model-payload\n";
+    put(&root, "weights.bin", payload);
+    let record = format!(
+        r#"{{"tool":"icheck test","fetched_at":"2026-01-01T00:00:00+08:00","source":{{"platform":"huggingface","model_id":"demo/tiny","url":"u","commit":"{}"}},"files":[{{"name":"weights.bin","size":{},"revision":"","sha256":"{}","check":"pending"}}]}}"#,
+        "a".repeat(40),
+        payload.len(),
+        "0".repeat(64)
+    );
+    put(
+        &root,
+        ".iCheck/official/official_hash.json",
+        record.as_bytes(),
+    );
+    let sha = sha256_hex(payload);
+    let manifest = format!(
+        r#"{{"sha":"{}","siblings":[
+            {{"rfilename":"weights.bin","size":{},"lfs":{{"sha256":"{sha}","size":{}}}}}
+        ]}}"#,
+        "b".repeat(40),
+        payload.len(),
+        payload.len()
+    );
+    let (port, server) = serve_manifest(&manifest);
+
+    let out = Command::new(BIN)
+        .args(["check", root.to_str().unwrap(), "--source", "hf"])
+        .env("HF_ENDPOINT", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("failed to run icheck");
+    server.join().unwrap();
+
+    let err = stderr(&out);
+    assert_eq!(code(&out), 3, "{err}");
+    assert!(
+        err.contains(&format!(
+            "(commit {} -> {})",
+            "a".repeat(8),
+            "b".repeat(8)
+        )),
+        "{err}"
+    );
+}

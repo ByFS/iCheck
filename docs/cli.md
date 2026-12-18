@@ -280,7 +280,8 @@ INFO: Upstream manifest: 89 files
 
 - 每条判定结果确定后立即写回 `official_hash.json` 的 `files[].check` 并把整个文件原子重写刷盘, 中断后重跑会跳过已经通过的
 - 续跑只发生在"上次没跑完"(存在 `pending` 条目)且未加 `-f` 时; 上次已跑完则先提示退出, 加 `-f` / `--force` 才全量重验
-- 上游快照变了(条目数不同, 或某个文件的 sha256 变了)会拒绝续跑, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始
+- 上游快照变了(条目数不同, 或某个文件的 sha256 变了)会拒绝续跑, 提示用 `--revision` 钉住旧版本, 或删除 `official_hash.json` 重新开始; 错误里带 `(commit <old8> -> <new8>)` 便于定位上游版本
+- 记录里有 `source.commit` 且上游 HEAD 移动时, check 打 `WARN: upstream moved: commit <old8> -> <new8>`; 这只是提示, 被跟踪文件的哈希没变就照常续跑 (HF 上 README/jinja 这类无哈希文件的更新只有这条警告看得见)
 - `.iCheck/exclude` 与建基线时记下的 `excludes` 不一致同样拒绝, 且发生在 fetch 之前不触网; 出路见 [排除清单](#排除清单)
 
 ```bash

@@ -44,6 +44,10 @@ pub struct Source {
     pub platform: String,
     pub model_id: String,
     pub url: String,
+    /// 抓取时上游仓库 HEAD 的 commit; 只有平台提供时才写 (HF 有, ModelScope 无)
+    /// 旧记录缺该字段时为 None, 不影响加载; 缺省时不落盘 null, 记录里不出现该字段
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -78,6 +82,7 @@ impl OfficialHash {
     pub fn new(
         platform: Platform,
         model_id: &str,
+        commit: Option<String>,
         entries: &[Entry],
         excludes: Vec<String>,
     ) -> Self {
@@ -100,6 +105,7 @@ impl OfficialHash {
                 platform: platform.as_str().to_string(),
                 model_id: model_id.to_string(),
                 url: platform.page_url(model_id),
+                commit,
             },
             excludes,
             files,
