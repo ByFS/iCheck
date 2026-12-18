@@ -11,7 +11,7 @@ updated: 2026-12-18T16:18:23+08:00
 - `source.commit` 是抓取时所请求 revision 的 HEAD commit (HuggingFace 的 `sha`; ModelScope 不暴露仓库级 commit, 字段缺省, 其逐文件 `files[].revision` 已带 commit); 存完整 commit, 日志与报告只显示前 8 位
 - `source.commit` 回答"这份记录基于上游哪一版": 上游移动时 check 打警告, 续跑被拒时错误里也带新旧 commit
 - `source.revision` 可选, 仅当用户显式传 `--revision` 时写入, 记录钉住的分支名或 commit
-- `uncovered` 可选数组, 记上游未给内容哈希的文件; 只做变更指纹, 永不参与完整性校验与 Result; 旧记录缺该字段表示跳过未覆盖 diff
+- `uncovered` 数组, 记上游未给内容哈希的文件; 只做变更指纹, 永不参与完整性校验与 Result; 新建记录总是包含该字段 (没有命中时为空数组), 只有旧记录缺省, 缺省表示跳过未覆盖 diff
 
 示例数据
 
@@ -70,8 +70,8 @@ updated: 2026-12-18T16:18:23+08:00
 
 ### revision
 
-- 可选, 仅当用户显式传 `--revision` 时写入, 原样记录钉住的分支名或 commit
-- 没传时字段缺省 (不写 null)
+- 仅当用户显式传 `--revision` 时写入, 原样记录钉住的分支名或 commit (不做规范化)
+- 没传时字段缺省 (不写 null), 平台默认分支不落盘
 - 用途: 说明"commit 未警告是因为钉住是故意的", 也便于排查这条记录对应哪次请求
 
 ## uncovered
@@ -79,7 +79,7 @@ updated: 2026-12-18T16:18:23+08:00
 上游未给内容哈希的文件清单 (典型是 HuggingFace 的非 LFS 文件), 只做变更指纹:
 
 - 条目形态 `{ path, size, blob? }`; `blob` 是平台给的 git blob SHA-1, 用于判断内容有没有变, **不是内容哈希**, 永远不能当 sha256 用
-- 平台不给 `blob` 时字段缺省; 旧记录缺整个 `uncovered` 字段时跳过未覆盖 diff (兼容)
+- 平台不给 `blob` 时字段缺省; 新建记录总是写该字段 (没有未覆盖文件时为空数组); 旧记录缺整个 `uncovered` 字段时跳过未覆盖 diff (兼容)
 - 这些文件不进 `files[]`, 不进 verify, 锚点与 Result; 变更计数 (changed / added / removed) 只出现在 check 警告与 `--upstream-only` 报告里
 
 ## excludes

@@ -109,8 +109,15 @@ Status:   CHANGED
 - `Commit`: `old8 -> new8`, 只显示前 8 位; 没有旧记录时只有新 commit (基线)
 - `Tracked` / `Uncovered`: 计数行, 随后列完整文件名, 不截断; tracked 指 `files[]`, uncovered 指 `uncovered[]`
 - `Status`: `UNCHANGED` / `CHANGED` / `BASELINE` / `ERROR`
-- 退出码: `UNCHANGED` 与 `BASELINE` 为 0, `CHANGED` 为 1, `ERROR` 为 3; 批量按模型逐个比对, 整体取最差
+- 退出码: `UNCHANGED` 与 `BASELINE` 为 0, `CHANGED` 为 1, `ERROR` 为 3
+- 批量: 每个模型一块, 块前打一行 `Model: <path>`, 顺序即参数顺序, 整体退出码取最差
 - 没有旧记录时打印基线, `Commit` 行只有新 commit, `Status: BASELINE`, 退出码 0
+- `ERROR` 时报告只打 `Upstream` 与 `Status: ERROR`, 明细仍在 stderr, 退出码 3:
+
+```txt
+Upstream: deepseek-ai/DeepSeek-V4.1-Flash
+Status:   ERROR
+```
 
 ## 进度行
 

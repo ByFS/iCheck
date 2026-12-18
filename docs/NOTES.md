@@ -138,10 +138,11 @@ updated: 2026-12-18T16:18:23+08:00
 - 这补上了 HF 的盲区: README/jinja 等没有内容哈希的条目不进清单, 逐文件比对看不见它们的更新, 只有仓库 commit 能暴露
 - 旧记录没有该字段时反序列化为 None, 兼容; 缺省时不落盘 null (记录约定不允许 null 字段)
 
-## 上游变更检测 (issue #36, 待 #34/#35 合并核对)
+## 上游变更检测 (issue #36, 设计已定稿, 待合并核对实现)
 
 - 记录层扩展: `source.commit` (所请求 revision 的 HEAD, 显示前 8 位), `source.revision` (仅 `--revision` 时写), `uncovered[]` (`{ path, size, blob? }`; blob 是平台 git blob SHA-1, 只做变更指纹, 永不参与完整性/Result)
 - 警告: commit 变化且未传 `--revision` 时一行 WARN (model id, old8 -> new8, tracked changed / added / removed, uncovered changed), 随后最多 10 个文件名, 超出指向 `--upstream-only`; 不影响 `Result` 与退出码, 不强制 `-f`
 - 续跑: tracked sha256 全一致即可续跑, commit 移动本身不算差异; 拒绝时错误带 commit 范围
-- `--upstream-only` (仅 check): 只抓清单 diff, 不读本地文件; 退出码 0 无移动 / 1 有移动 / 3 错误, 批量取最差; 无旧记录打印基线退出 0; `-g` / `-v` 拒绝
-- 待核对 (合并后逐条对实际行为): 警告行确切文案与换行, `-c` 组合形态是否接受 `--upstream-only`, exclude/已完成守卫在 `--upstream-only` 下是否生效, 批量报告的分段形式, `ERROR` 状态下报告的渲染
+- `--upstream-only` (check, 含 `-c` / `--check`): 只抓清单 diff, 不读本地文件; 退出码 0 无移动 / 1 有移动 / 3 错误, 批量取最差; 无旧记录打印基线退出 0; `-g` / `-v` 拒绝
+- 已定稿 (设计): 警告 = 摘要行 + 最多 10 个名字行 (changed -> added -> removed, tracked 先于 uncovered) + 溢出指针; `-c` / `--check` 接受 `--upstream-only`; "已完成"与 exclude 变更守卫不生效, 有记录时用记录 `excludes` 过滤当前清单 (与当前不同打一行提示), BASELINE 用当前清单; 批量每模型一块, 块前打 `Model: <path>`, 退出码取最差; `ERROR` 报告只打 `Upstream` 与 `Status: ERROR`; `source.revision` 仅 `--revision` 时原样写入, 默认分支不写; 新记录 `uncovered` 恒存在 (可为空数组)
+- 合并后仍需对实际输出核一遍 (文案与换行细节), 实现以 #34/#35 为准

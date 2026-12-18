@@ -221,7 +221,8 @@ Verify Anchor Points   Verify Anchor Points
 - 记录层: `source.commit` 记所请求 revision 的 HEAD commit; `uncovered[]` 记上游未给内容哈希的文件 (`{ path, size, blob? }`), `blob` 是 git blob SHA-1, 只做变更指纹
 - 抓取后: commit 与记录不同 → 未传 `--revision` 时打 WARN; 续跑只按 tracked sha256 判定, commit 移动本身不阻止续跑
 - 无哈希文件的更新只有 commit 比对看得见 (HF 的 `README.md`, `chat_template.jinja` 等); 它们永不进入 verify, 锚点与 Result
-- `--upstream-only` (仅 check): 跳过本地哈希与判定, 只做上游 diff; 退出码 0 无移动, 1 有移动, 3 错误, 批量取最差; 没有旧记录时打印基线并退出 0
+- `--upstream-only` (check, 含 `-c` / `--check`): 跳过本地哈希与判定, 只做上游 diff; "已完成"与 exclude 变更守卫都不生效; 有记录时用记录里的 `excludes` 过滤当前清单 (当前清单不同打一行提示), BASELINE 用当前清单; 批量每模型一块, 块前打 `Model: <path>`
+- 退出码: 0 无移动 / BASELINE, 1 有移动, 3 错误; 批量取最差; 没有旧记录时打印基线并退出 0
 
 ```txt
                 check --upstream-only
